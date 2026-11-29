@@ -1,3 +1,5 @@
+import { createCompetitionDraftApi } from "./competitionDraft.mjs";
+import { COMPETITION_CABINET_ENABLED } from "./competitionActivation.mjs";
 const RAW_API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL ??
   import.meta.env.VITE_API_URL ??
@@ -150,6 +152,10 @@ export async function getAccountLearnerProfile() {
   return request("/api/v1/account/profile");
 }
 
+export function getAccountCitizenshipOptions() {
+  return request("/api/v1/account/profile/citizenship-options");
+}
+
 export async function updateAccountLearnerProfile(payload) {
   return request("/api/v1/account/profile", {
     method: "PATCH",
@@ -167,6 +173,21 @@ export async function getAccountActivities() {
 
 export async function getAccountCourseDetail(enrollmentId) {
   return request(`/api/v1/account/courses/${enrollmentId}`);
+}
+
+export function getAccountCompletionReadiness(enrollmentId) {
+  return request(`/api/v1/account/courses/${encodeURIComponent(enrollmentId)}/completion-readiness`);
+}
+
+export function getAccountEnrollmentEmployment(enrollmentId) {
+  return request(`/api/v1/account/courses/${encodeURIComponent(enrollmentId)}/employment`);
+}
+
+export function updateAccountEnrollmentEmployment(enrollmentId, payload) {
+  return request(`/api/v1/account/courses/${encodeURIComponent(enrollmentId)}/employment`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function completeAccountCourseLesson(enrollmentId, lessonId) {
@@ -2004,12 +2025,11 @@ export function getAdminMintrudProtocolDraft(id, options = {}) {
   return request(`/api/v1/admin/mintrud/protocol-drafts/${encodeURIComponent(id)}`, { ...options, method: 'GET' });
 }
 
+export const getAdminMintrudExportReadiness = id => request(`/api/v1/admin/mintrud/obligations/${encodeURIComponent(id)}/export-readiness`, { cache: "no-store" });
 export const getAdminMintrudExportStatus = () => request("/api/v1/admin/mintrud/export-status", { cache: "no-store" });
 export const getAdminMintrudLocalReview = (id) => request(`/api/v1/admin/mintrud/local-workflow/obligations/${id}`);
 export const confirmAdminMintrudLocalReview = (id, payload) => request(`/api/v1/admin/mintrud/local-workflow/obligations/${id}/confirm`, { method: "POST", body: JSON.stringify(payload) });
-
-export const getAdminMintrudExportReadiness = id => request(`/api/v1/admin/mintrud/obligations/${encodeURIComponent(id)}/export-readiness`, { cache: "no-store" });
-
+export const reconcileAdminMintrudMissingApplicability = (id, payload) => request(`/api/v1/admin/mintrud/local-workflow/obligations/${encodeURIComponent(id)}/reconcile-applicability`, { method: "POST", body: JSON.stringify(payload) });
 export const getRegistryAutomaticApplicability = (registry, id) => request(
   `/api/v1/admin/${encodeURIComponent(registry)}/obligations/${encodeURIComponent(id)}/applicability`,
   { cache: "no-store" },
@@ -2018,3 +2038,16 @@ export const confirmRegistryAutomaticApplicability = (registry, id, payload) => 
   `/api/v1/admin/${encodeURIComponent(registry)}/obligations/${encodeURIComponent(id)}/applicability/confirm-auto`,
   { method: "POST", body: JSON.stringify(payload) },
 );
+
+// Prepared real authenticated transport; closed independently of server gate.
+export const competitionDraftApi = createCompetitionDraftApi((path, options) => {
+  if (!COMPETITION_CABINET_ENABLED) {
+    return Promise.reject(Object.assign(new Error("competition_draft_not_enabled"), { status: 503 }));
+  }
+  return request(path, options);
+});
+
+export const getAdminMintrudMissingApplicabilityPreview = (parameters = {}) => {
+  const query = new URLSearchParams(Object.entries(parameters).filter(([, value]) => value !== undefined));
+  return request(`/api/v1/admin/mintrud/local-workflow/missing-applicability-preview?${query}`, { cache: 'no-store' });
+};

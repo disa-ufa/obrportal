@@ -10,7 +10,7 @@ import os
 from hmac import compare_digest
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from fastapi import HTTPException
 from app.services.registry_release_gate import require_mintrud_batch_exports_enabled
 from sqlalchemy.engine import make_url
@@ -43,6 +43,7 @@ from app.services.registry_catalog_policy_fence import (
     begin_registry_catalog_policy_fence,
 )
 
+from app.services.mintrud_local_workflow import read_review
 
 class HistoricalMintrudReconciliationError(ValueError):
     pass
@@ -89,6 +90,47 @@ def require_historical_local_target():
             or url.database != "obrportal_m4p9_workspace_20261111"
             or url.username != "obrportal_m4p9_login" or url.query):
         _deny("historical.local_target_required")
+
+
+
+def _verify_current_historical_review(
+    *,
+    obligation_id,
+    review,
+    reviewed_obligation,
+    reviewed_current,
+    expected_current,
+):
+    """Reject stale approvals, readiness errors and inconsistent decisions."""
+
+    if (
+        reviewed_obligation is None
+        or str(reviewed_obligation.id) != obligation_id
+        or review.get("decision_state") != "missing"
+        or review.get("decision_version") != 0
+        or review.get("approval_current") is not True
+        or review.get("data_eligible") is not True
+        or review.get("batch_eligible") is not False
+        or review.get("historical_export") is not False
+        or review.get("protected_history") is not True
+        or review.get("can_save") is not False
+        or bool(review.get("issues"))
+        or review.get("calculated_decision") != "required"
+        or review.get("input_fingerprint")
+            != expected_current.fingerprint
+        or review.get("rule_code")
+            != expected_current.evaluation.rule_code
+        or review.get("rule_version")
+            != expected_current.evaluation.rule_version
+        or reviewed_current.fingerprint
+            != expected_current.fingerprint
+        or reviewed_current.evaluation.status != "required"
+        or reviewed_current.evaluation.rule_code
+            != expected_current.evaluation.rule_code
+        or reviewed_current.evaluation.rule_version
+            != expected_current.evaluation.rule_version
+    ):
+        _deny("historical.current_review_unverified")
 
 
 async def reconcile_historical_mintrud(
@@ -353,6 +395,40 @@ async def reconcile_historical_mintrud(
             expected_applicability_fingerprint,
         ):
             _deny("historical.applicability_inputs_changed")
+
+        # Historical audit history must be empty, even if the
+        # current applicability record is missing.
+        applicability_event_count = await session.scalar(
+            select(func.count())
+            .select_from(RegistryApplicabilityEvent)
+            .where(
+                RegistryApplicabilityEvent.enrollment_id
+                    == obligation.enrollment_id,
+                RegistryApplicabilityEvent.registry == "mintrud",
+            )
+        )
+
+        if applicability_event_count != 0:
+            _deny("historical.applicability_event_history_present")
+
+        # Revalidate current approval, readiness and replay evidence
+        # inside the existing exclusive transaction and lockset.
+        try:
+            review, reviewed_obligation, reviewed_current = (
+                await read_review(session, obligation_id)
+            )
+        except (HTTPException, ValueError) as exc:
+            raise HistoricalMintrudReconciliationError(
+                "historical.current_review_failed"
+            ) from exc
+
+        _verify_current_historical_review(
+            obligation_id=obligation_id,
+            review=review,
+            reviewed_obligation=reviewed_obligation,
+            reviewed_current=reviewed_current,
+            expected_current=current,
+        )
 
         result = {
             "obligation_id": obligation_id,

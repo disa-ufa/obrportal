@@ -1,4 +1,8 @@
+import MintrudApplicabilityOverview from "../components/admin/MintrudApplicabilityOverview.jsx";
+import { useMintrudPermissions } from "../hooks/useMintrudPermissions";
+import { buildAdminKnowledgeProtocolPath } from "../utils/adminRoutes";
 import MintrudApplicabilityReview from "../components/admin/MintrudApplicabilityReview.jsx";
+import { deriveRecordedMintrudFields } from "../utils/mintrudRecordedStage.js";
 import { buildMintrudContextPayload, draftTransferMessage } from "../utils/registryPresentation";
 import { RegistryLearnerProfileWarning } from "../components/admin/AdminRegistryLearnerProfileForm";
 import { MintrudProtocolDetails, SavedMintrudFields } from "../components/admin/MintrudRegistryDetails";
@@ -9,7 +13,6 @@ import { protocolLocation, navigateProtocol } from "../utils/mintrudProtocolPrev
 import * as mainRegistryApi from "../api/client";
 import { parseMintrudParticipantLink, resolveMintrudParticipantObligation } from "../lib/mintrudRegistryParticipantLink";
 import { getAdminCourses, getAdminCourseDetail, getAdminMintrudLinkedProtocols } from "../api/client";
-import RegistryAutomaticApplicability from "../components/admin/RegistryAutomaticApplicability";
 import { bindRegistrySession } from "../utils/registrySession";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { FrdoPoContextForm } from "../components/admin/FrdoPoContextForm";
@@ -20,6 +23,7 @@ import { MintrudProtocolDraftsPanel } from "../components/admin/MintrudProtocolD
 import { MintrudLinkedProtocols } from "../components/admin/MintrudLinkedProtocols";
 import { formatMintrudError, prepareAndDownloadMintrudBatch, verifyMintrudExportSelection, createMintrudBatchWithDefiniteRejection } from "../utils/mintrudWorkflow";
 import { createMintrudBatchCreateJournal, validMintrudApprovalEventId, withMintrudBatchCreateLock } from "../utils/mintrudBatchCreateJournal.js";
+import { mintrudBatchEligibilityResult } from "../utils/mintrudBatchEligibility.js";
 
 
 const MINTRUD_RESULT_PENDING_KEY =
@@ -635,7 +639,11 @@ function MintrudContextForm({
   onSave,
   onCancel,
   onOpenProtocol,
+  applicabilityApi,
+  onApplicabilityRefresh,
 }) {
+  const [applicabilityBusy, setApplicabilityBusy] = useState(false);
+  const [applicabilityMessage, setApplicabilityMessage] = useState("");
   const context =
     obligation.mintrud_context || {};
 
@@ -702,8 +710,13 @@ function MintrudContextForm({
     knowledge_check_date: String(candidateFields.knowledge_check_date.source).slice(0, 10),
     knowledge_check_result: String(candidateFields.knowledge_check_result.source),
   } : null;
-  const sourceFieldsLocked = sourceState.loading || Boolean(sourceState.error) ||
-    Boolean(sourceProtocol) || Boolean(previewValues);
+    // Recorded commission values are visible without copying unsigned
+  // information into official registry fields.
+  const recordedAutoFields = !sourceState.loading && !sourceState.error
+    ? deriveRecordedMintrudFields(sourceState.protocols, context)
+    : null;
+const sourceFieldsLocked = sourceState.loading || Boolean(sourceState.error) ||
+    Boolean(sourceProtocol) || Boolean(previewValues) || Boolean(recordedAutoFields);
 
   const isExternalProvider =
     form.reporting_scenario
@@ -748,7 +761,40 @@ function MintrudContextForm({
       {sourceState.loading ? <p role="status">Проверяем источник реквизитов…</p> : null}
       {sourceState.error ? <p role="alert">Не удалось проверить источник реквизитов. Повторно откройте форму.</p> : null}
       <SavedMintrudFields context={context} />
-      <p className="mt-3 text-xs text-slate-600">Поля ниже — редактирование данных реестра. Изменения сохраняются кнопкой «Сохранить». Значения протокола сюда не подставляются.</p>
+      {recordedAutoFields && (
+        <section
+          data-testid="mintrud-recorded-auto-fields"
+          className="mt-3 rounded-xl border border-blue-200 bg-blue-50 p-3"
+        >
+          <h3 className="text-sm font-bold text-blue-900">
+            Реквизиты автоматически подготовлены из зафиксированного протокола №{recordedAutoFields.protocol_number}
+          </h3>
+          <p className="mt-2 text-xs leading-5 text-blue-900">
+            Номер, дата и результат уже подставлены в поля редактора.
+            Повторный ввод не требуется. Пока это предварительные значения
+            из протокола, а не сохранённые реквизиты официального реестра.
+            После подтверждения фактического подписания сервер выполнит
+            защищённый перенос, если нет конфликтов и ограничений.
+            Утверждение и XML выполняются отдельно.
+          </p>
+        </section>
+      )}
+      <section data-testid="mintrud-context-applicability-review" className="mt-3 rounded-xl border border-blue-200 bg-blue-50 p-3">
+        <h3 className="text-sm font-bold">Применимость к требованиям Минтруда</h3>
+        <p className="mt-2 text-xs leading-5 text-slate-700">
+          Проверьте расчёт по сохранённым данным. Если изменили сведения об обучении, сначала сохраните изменения. Подтверждение расчёта не заменяет решение комиссии, не подписывает протокол, не утверждает запись и не создаёт XML.
+        </p>
+        <MintrudApplicabilityReview
+          obligationId={obligation.id}
+          api={applicabilityApi}
+          reload={onApplicabilityRefresh}
+          busy={Boolean(busy || applicabilityBusy)}
+          onBusy={setApplicabilityBusy}
+          onSaved={setApplicabilityMessage}
+        />
+        {applicabilityMessage && <p role="status" className="mt-2 text-xs text-green-800">{applicabilityMessage}</p>}
+      </section>
+      <p className="mt-3 text-xs text-slate-600">Поля ниже содержат сохранённые сведения реестра и предварительные реквизиты из зафиксированного протокола. Номер, дата и результат подставляются автоматически только для просмотра. Кнопка «Сохранить» не переносит предварительные реквизиты в реестр. Защищённый перенос выполняется сервером после подтверждения фактического подписания.</p>
       <div className="mt-4 grid gap-4 md:grid-cols-2">
         <label className="grid gap-1.5 text-xs font-semibold text-slate-700">
           <span>
@@ -806,7 +852,7 @@ function MintrudContextForm({
 
           <select
             className={INPUT}
-            value={form.knowledge_check_result}
+            value={recordedAutoFields?.knowledge_check_result ?? form.knowledge_check_result}
             disabled={sourceFieldsLocked}
             onChange={(event) =>
               update(
@@ -840,7 +886,7 @@ function MintrudContextForm({
           <input
             type="date"
             className={INPUT}
-            value={form.knowledge_check_date}
+            value={recordedAutoFields?.knowledge_check_date ?? form.knowledge_check_date}
             placeholder="Не заполнено"
             disabled={sourceFieldsLocked}
             onChange={(event) =>
@@ -859,7 +905,7 @@ function MintrudContextForm({
 
           <input
             className={INPUT}
-            value={form.protocol_number}
+            value={recordedAutoFields?.protocol_number ?? form.protocol_number}
             placeholder="Не заполнено"
             disabled={sourceFieldsLocked}
             onChange={(event) =>
@@ -1446,8 +1492,62 @@ function pilotRegistryFacetOptions(rows, facet) {
   );
 }
 
-export function MainMintrudRegistriesPage({ onFrdo }) {
-  const ownedApi = useMemo(() => bindRegistrySession(Object.fromEntries(["getAdminMintrudExportReadiness", "getAdminMintrudExportStatus", "getAdminMintrudLocalReview", "confirmAdminMintrudLocalReview", "approveAdminFrdoObligation", "approveAdminMintrudObligation", "prepareAdminMintrudSubmissionBatch", "downloadAdminMintrudSubmissionBatch", "getAdminMintrudSubmissionBatch", "getAdminMintrudSubmissionBatches", "markAdminMintrudSubmissionBatchImported", "markAdminMintrudSubmissionBatchSubmitted", "reopenAdminFrdoObligation", "reopenAdminMintrudObligation", "downloadAdminFrdoSubmissionAttempt", "downloadAdminMintrudSubmissionAttempt", "getAdminCourses", "getAdminCourseDetail", "getAdminFrdoObligations", "getAdminFrdoSubmissionAttempts", "getAdminMintrudObligations", "getAdminMintrudLinkedProtocols", "getAdminMintrudSubmissionAttempts", "markAdminFrdoSubmissionAttemptSubmitted", "markAdminMintrudSubmissionAttemptSubmitted", "recordAdminFrdoSubmissionAttemptResult", "recordAdminMintrudSubmissionAttemptResult", "recordAdminMintrudSubmissionBatchResult", "updateAdminFrdoObligationContext", "updateAdminMintrudObligationContext", "validateAdminFrdoObligation", "validateAdminMintrudObligation"].map(name => [name, mainRegistryApi[name]]))), []);
+
+export function bindMintrudWritePermissions(api, canWriteNow, owner = mainRegistryApi.captureAuthSession(), readPermissions = mainRegistryApi.getMintrudUiPermissions) {
+  const current = () => {
+    if (!mainRegistryApi.isCurrentAuthSession(owner)) throw new Error("Сессия изменилась. Откройте реестр заново.");
+  };
+  const permitted = () => { current(); if (!canWriteNow()) throw new Error("Актуальное право mintrud.write не подтверждено."); };
+  return Object.fromEntries(Object.entries(api).map(([name, call]) => [name, async (...args) => {
+    current();
+    const write = !/^(get|download)/.test(name);
+    if (write) {
+      permitted();
+      const permissions = await readPermissions();
+      permitted();
+      if (!permissions.includes("mintrud.read") || !permissions.includes("mintrud.write")) throw new Error("Право mintrud.write отозвано.");
+    }
+    const result = await call(...args);
+    current();
+    if (write) permitted();
+    return result;
+  }]));
+}
+export async function resolveRecommendedProtocols(id, read, canWriteNow, current = () => true) {
+  const check = () => { if (!current() || !canWriteNow()) throw new Error("Доступ к протоколу не подтверждён."); };
+  check();
+  const result = await read(id);
+  check();
+  if (!Array.isArray(result?.protocols)) throw new Error("Связь с протоколом не подтверждена.");
+  const protocols = result.protocols.filter(p => p?.id);
+  if (!protocols.length || protocols.length !== result.protocols.length) throw new Error("Назначение протокола не подтверждено.");
+  return protocols.map(p => ({...p, href: buildAdminKnowledgeProtocolPath(p.id)}));
+}
+function PermissionCheckedProfileForm(props) {
+  const { canWriteNow, permissions } = useMintrudPermissions();
+  return <div onSubmitCapture={event => { if (!canWriteNow()) { event.preventDefault(); event.stopPropagation(); } }}>
+    {permissions.includes("mintrud.write") && canWriteNow() ? <AdminRegistryLearnerProfileForm {...props} /> : <p role="status">Доступна только проверка данных. Право записи не подтверждено.</p>}
+  </div>;
+}
+
+export function MainMintrudRegistriesPage({ onFrdo, active = true }) {
+  const { permissions, canWriteNow } = useMintrudPermissions();
+  const activeRef = useRef(active); activeRef.current = active;
+  const permissionRef = useRef(canWriteNow); permissionRef.current = () => activeRef.current && canWriteNow();
+  const mintrudWrite = permissions.includes("mintrud.write") && canWriteNow();
+  const protocolLookupRef = useRef(0);
+  const [protocolNavigation, setProtocolNavigation] = useState(null);
+  async function openRecommendedProtocol(obligation) {
+    const owner = mainRegistryApi.captureAuthSession(), lookup = ++protocolLookupRef.current;
+    const current = () => lookup === protocolLookupRef.current && activeRef.current && mainRegistryApi.isCurrentAuthSession(owner);
+    try {
+      const protocols = await resolveRecommendedProtocols(obligation.id, ownedApi.getAdminMintrudLinkedProtocols, () => permissionRef.current(), current);
+      if (current()) setProtocolNavigation({id: obligation.id, protocols, owner});
+    } catch (error) { if (current()) setProtocolNavigation({id: obligation.id, error: error.message}); }
+  }
+  useEffect(() => () => { ++protocolLookupRef.current; }, []);
+
+  const ownedApi = useMemo(() => bindMintrudWritePermissions(bindRegistrySession(Object.fromEntries(["getAdminMintrudMissingApplicabilityPreview", "getAdminMintrudExportReadiness", "getAdminMintrudExportStatus", "getAdminMintrudLocalReview", "confirmAdminMintrudLocalReview", "reconcileAdminMintrudMissingApplicability", "approveAdminFrdoObligation", "approveAdminMintrudObligation", "prepareAdminMintrudSubmissionBatch", "downloadAdminMintrudSubmissionBatch", "getAdminMintrudSubmissionBatch", "getAdminMintrudSubmissionBatches", "markAdminMintrudSubmissionBatchImported", "markAdminMintrudSubmissionBatchSubmitted", "reopenAdminFrdoObligation", "reopenAdminMintrudObligation", "downloadAdminFrdoSubmissionAttempt", "downloadAdminMintrudSubmissionAttempt", "getAdminCourses", "getAdminCourseDetail", "getAdminFrdoObligations", "getAdminFrdoSubmissionAttempts", "getAdminMintrudObligations", "getAdminMintrudLinkedProtocols", "getAdminMintrudSubmissionAttempts", "markAdminFrdoSubmissionAttemptSubmitted", "markAdminMintrudSubmissionAttemptSubmitted", "recordAdminFrdoSubmissionAttemptResult", "recordAdminMintrudSubmissionAttemptResult", "recordAdminMintrudSubmissionBatchResult", "updateAdminFrdoObligationContext", "updateAdminMintrudObligationContext", "validateAdminFrdoObligation", "validateAdminMintrudObligation"].map(name => [name, mainRegistryApi[name]]))), () => permissionRef.current()), []);
   const { approveAdminFrdoObligation, approveAdminMintrudObligation, prepareAdminMintrudSubmissionBatch, downloadAdminMintrudSubmissionBatch, getAdminMintrudSubmissionBatch, getAdminMintrudSubmissionBatches, markAdminMintrudSubmissionBatchImported, markAdminMintrudSubmissionBatchSubmitted, reopenAdminFrdoObligation, reopenAdminMintrudObligation, downloadAdminFrdoSubmissionAttempt, downloadAdminMintrudSubmissionAttempt, getAdminCourses, getAdminFrdoObligations, getAdminFrdoSubmissionAttempts, getAdminMintrudObligations, getAdminMintrudLinkedProtocols, getAdminMintrudSubmissionAttempts, markAdminFrdoSubmissionAttemptSubmitted, markAdminMintrudSubmissionAttemptSubmitted, recordAdminFrdoSubmissionAttemptResult, recordAdminMintrudSubmissionAttemptResult, recordAdminMintrudSubmissionBatchResult, updateAdminFrdoObligationContext, updateAdminMintrudObligationContext, validateAdminFrdoObligation, validateAdminMintrudObligation } = ownedApi;
   const [activeRegistry, setActiveRegistry] = useState("mintrud");
   const [protocolRoute, setProtocolRoute] = useState(protocolLocation);
@@ -1460,6 +1560,8 @@ export function MainMintrudRegistriesPage({ onFrdo }) {
 
   const [frdoScope, setFrdoScope] = useState("work");
   const latestLoadRef = useRef(0);
+  const [recoveryRevision, setRecoveryRevision] = useState(0);
+  const readinessRefreshes = useRef({});
 
   const [filters, setFilters] = useState({
     q: "",
@@ -1684,18 +1786,14 @@ export function MainMintrudRegistriesPage({ onFrdo }) {
           Promise.all(visible.filter(item => item.status === "approved").map(async ({ id }) => {
             try {
               const review = await ownedApi.getAdminMintrudExportReadiness(id);
-              if (review?.obligation_id !== id || review.read_only !== true || review.not_authorization_for_export !== true) {
-                return [id, { reason: BATCH_READINESS_MESSAGES.unverified }];
-              }
-              if (review.batch_eligible === true && validMintrudApprovalEventId(review.approval_event_id)) {
-                return [id, { approvalEventId: review.approval_event_id }];
-              }
-              return [id, { reason: mintrudBatchBlockMessage(review) }];
+              return [id, mintrudBatchEligibilityResult({
+                obligationId: id,
+                review,
+                messages: BATCH_READINESS_MESSAGES,
+                issueLabels: READINESS_LABELS,
+              })];
             } catch (error) {
-              const reason = error?.status === 403 ? "Нет права на экспорт Минтруда."
-                : error?.status === 401 ? "Войдите снова, чтобы проверить готовность записи."
-                : BATCH_READINESS_MESSAGES.unverified;
-              return [id, { reason }];
+              return [id, mintrudBatchEligibilityResult({ obligationId: id, error })];
             }
           })),
         ]);
@@ -1745,6 +1843,27 @@ export function MainMintrudRegistriesPage({ onFrdo }) {
     frdoScope,
   ]);
 
+  async function refreshMintrudReadiness(id) {
+    const owner = latestLoadRef.current;
+    const seq = (readinessRefreshes.current[id] || 0) + 1;
+    readinessRefreshes.current[id] = seq;
+    let next;
+    try {
+      const review = await ownedApi.getAdminMintrudExportReadiness(id);
+      next = mintrudBatchEligibilityResult({ obligationId: id, review,
+        messages: BATCH_READINESS_MESSAGES, issueLabels: READINESS_LABELS });
+    } catch (error) {
+      next = mintrudBatchEligibilityResult({ obligationId: id, error });
+    }
+    if (!activeRef.current || owner !== latestLoadRef.current || readinessRefreshes.current[id] !== seq) return;
+    setBatchEligibility(previous => ({ ...previous, [id]: next }));
+    setSelectedMintrudApprovals(previous => {
+      if (!previous[id] || previous[id] === next.approvalEventId) return previous;
+      const copy = { ...previous }; delete copy[id]; return copy;
+    });
+    setRecoveryRevision(value => value + 1);
+  }
+
   useEffect(() => {
     setExpandedId("");
     setEditingContextId("");
@@ -1767,6 +1886,8 @@ export function MainMintrudRegistriesPage({ onFrdo }) {
   ]);
 
   async function withAction(key, callback) {
+    const readAction = /^(attempts:|download:|mintrud-batch-download:|mintrud-batch-result-open:)/.test(key);
+    if (!readAction && !permissionRef.current()) { setError("Право записи Минтруда не подтверждено."); return false; }
     setBusyKey(key);
     setError("");
 
@@ -2781,7 +2902,7 @@ export function MainMintrudRegistriesPage({ onFrdo }) {
           return <div className="rounded-xl border border-slate-200 p-4" key={`${row.member_id}-${target}`}>
             <h3 className="font-bold">{row.learner_name} · {target === 'profile' ? 'Карточка слушателя' : 'Данные Минтруда'}</h3>
             <p>Изменения сохраняются только отдельным действием в существующем редакторе.</p>
-            {target === 'profile' ? <AdminRegistryLearnerProfileForm userId={row.user_id} onCancel={close} onSaved={close}/> : <MintrudContextForm obligation={obligation} busy={Boolean(busyKey)} onCancel={close} onOpenProtocol={protocol => {close(); navigateProtocol({mode:'learners',id:''}); openLinkedProtocol(protocol);}} onSave={payload => withAction(`context:${obligation.id}`, async () => {await updateAdminMintrudObligationContext(obligation.id, payload); close(); await load();})}/>}
+            {target === 'profile' ? <PermissionCheckedProfileForm userId={row.user_id} onCancel={close} onSaved={close}/> : <MintrudContextForm applicabilityApi={ownedApi} onApplicabilityRefresh={refreshMintrudReadiness} obligation={obligation} busy={Boolean(busyKey)} onCancel={close} onOpenProtocol={protocol => {close(); navigateProtocol({mode:'learners',id:''}); openLinkedProtocol(protocol);}} onSave={payload => withAction(`context:${obligation.id}`, async () => {await updateAdminMintrudObligationContext(obligation.id, payload); close(); await load();})}/>}
           </div>;
         }}/>
       }
@@ -3494,20 +3615,21 @@ export function MainMintrudRegistriesPage({ onFrdo }) {
         </div>
       ) : null}
 
+      {activeRegistry === "mintrud" && <MintrudApplicabilityOverview api={ownedApi} revision={recoveryRevision} obligations={filteredObligations} />}
       <section className="overflow-hidden rounded-3xl bg-white shadow-sm ring-1 ring-slate-200">
         <div className="overflow-x-auto">
           <table
             data-testid="admin-registries-table"
-            className="min-w-[1050px] w-full text-left text-sm"
+            className="min-w-[960px] w-full text-left text-sm"
           >
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-3">User</th>
-                <th className="px-4 py-3">Course</th>
-                <th className="px-4 py-3">Document</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Readiness</th>
-                <th className="px-4 py-3">Actions</th>
+                <th className="px-4 py-3">Слушатель</th>
+                <th className="px-4 py-3">Программа</th>
+                <th className="px-4 py-3">Документ</th>
+                <th className="px-4 py-3">Статус</th>
+                <th className="px-4 py-3">Готовность</th>
+                <th className="px-4 py-3">Действия</th>
               </tr>
             </thead>
 
@@ -3539,7 +3661,7 @@ export function MainMintrudRegistriesPage({ onFrdo }) {
                     const attempts =
                       attemptsById[obligation.id] || [];
 
-                    const canChange = (
+                    const canChange = mintrudWrite && (
                       activeRegistry !== "frdo"
                       || frdoScope === "work"
                     );
@@ -3557,9 +3679,9 @@ export function MainMintrudRegistriesPage({ onFrdo }) {
                       "needs_approval",
                     ].includes(
                       obligation.status
-                    ) || (activeRegistry === "mintrud" && obligation.status === "approved");
+                    ) || (mintrudWrite && activeRegistry === "mintrud" && obligation.status === "approved");
 
-                    const canSelectForBatch = obligation.status === "approved" && Boolean(batchEligibility[obligation.id]?.approvalEventId);
+                    const canSelectForBatch = mintrudWrite && obligation.status === "approved" && Boolean(batchEligibility[obligation.id]?.approvalEventId);
                     const batchBlock = canSelectForBatch ? "" : obligation.status === "approved"
                       ? batchEligibility[obligation.id]?.reason || (loading ? "Проверяем готовность записи…" : BATCH_READINESS_MESSAGES.unverified)
                       : mintrudUnapprovedBatchMessage(obligation);
@@ -3585,7 +3707,7 @@ export function MainMintrudRegistriesPage({ onFrdo }) {
                           colSpan={6}
                           className="p-0"
                         >
-                          <div className="grid min-w-[1050px] grid-cols-[1.1fr_1.3fr_1fr_0.9fr_1.5fr_1.7fr]">
+                          <div className="grid min-w-[960px] grid-cols-[minmax(0,1.1fr)_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,0.9fr)_minmax(0,1.5fr)_minmax(0,1.7fr)] [&>div]:min-w-0 [&>div]:break-words">
                             <div className="px-4 py-4">
                               {activeRegistry === "mintrud" ? (
                                 <div className="mb-2 text-xs text-slate-600">
@@ -3607,7 +3729,15 @@ export function MainMintrudRegistriesPage({ onFrdo }) {
                                     {T.mintrudBatchSelect}
                                   </span>
                                 </label>
-                                {batchBlock && <p id={`mintrud-batch-block-${obligation.id}`} className="mt-1">{batchBlock}</p>}
+                                {batchBlock && (
+                                  <p
+                                    id={`mintrud-batch-block-${obligation.id}`}
+                                    role={obligation.status === "approved" ? "status" : undefined}
+                                    className="mt-1 leading-5 text-amber-800"
+                                  >
+                                    {batchBlock}
+                                  </p>
+                                )}
                                 </div>
                               ) : null}
 
@@ -3618,8 +3748,6 @@ export function MainMintrudRegistriesPage({ onFrdo }) {
                               <div className="mt-1 text-xs text-slate-500">
                                 {obligation.user_email}
                               </div>
-                              <RegistryAutomaticApplicability registry="mintrud" obligationId={obligation.id} busy={Boolean(busyKey)} onSaved={load} />
-                              {activeRegistry === "mintrud" && <MintrudApplicabilityReview obligationId={obligation.id} api={ownedApi} reload={load} onSaved={setWorkflowNotice} busy={Boolean(busyKey)} onBusy={value => setBusyKey(value ? "mintrud-applicability" : "")} />}
                             </div>
 
                             <div className="px-4 py-4">
@@ -3628,7 +3756,7 @@ export function MainMintrudRegistriesPage({ onFrdo }) {
                               </div>
 
                               <div className="mt-1 text-xs text-slate-500">
-                                {obligation.regulatory_program_type}
+                                {obligation.regulatory_program_type === "occupational_safety_training" ? "Обучение по охране труда" : obligation.regulatory_program_type}
                               </div>
                             </div>
 
@@ -3761,9 +3889,32 @@ export function MainMintrudRegistriesPage({ onFrdo }) {
                             </div>
                           </div>
 
+                          {activeRegistry === "mintrud" && (
+                          <div data-testid="mintrud-full-width-panel" className="border-t border-slate-100 bg-slate-50 px-4 py-3">
+                            <div className="max-w-4xl">
+                              {activeRegistry === "mintrud" && <div className="flex flex-wrap items-center gap-3">
+        <button type="button" className="rounded-xl border border-blue-200 bg-white px-3 py-2 text-sm font-semibold text-blue-800 disabled:opacity-50" disabled={!mintrudWrite} onClick={() => openRecommendedProtocol(obligation)}>Открыть связанный протокол</button>
+        {protocolNavigation?.id === obligation.id && <div role="status" className="flex flex-wrap gap-2">
+          {protocolNavigation.error || protocolNavigation.protocols?.map(protocol => <a key={protocol.id} href={protocol.href} className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800" target="_blank" rel="noopener noreferrer" onClick={event => {
+            event.preventDefault();
+            if (!permissionRef.current() || !mainRegistryApi.isCurrentAuthSession(protocolNavigation.owner)) return;
+            // Native same-origin about:blank inherits this tab's sessionStorage.
+            // Sever opener synchronously before loading the verified existing route.
+            const tab = window.open("about:blank", "_blank");
+            if (!tab) { setError("Разрешите открытие вкладки протокола и повторите переход."); return; }
+            tab.opener = null;
+            tab.location.replace(protocol.href);
+          }}>Протокол {protocol.protocol_number || protocol.id} (новая вкладка)</a>)}
+        </div>}
+      </div>}
+      {activeRegistry === "mintrud" && <MintrudApplicabilityReview obligationId={obligation.id} api={ownedApi} reload={refreshMintrudReadiness} onSaved={setWorkflowNotice} busy={Boolean(busyKey)} onBusy={value => setBusyKey(value ? "mintrud-applicability" : "")} />}
+                            </div>
+                          </div>
+                          )}
+
                           {editingProfileId === obligation.id && canChange ? (
                             <div className="border-t border-slate-100 px-4 pb-4">
-                              <AdminRegistryLearnerProfileForm
+                              <PermissionCheckedProfileForm
                                 userId={obligation.user_id}
                                 onCancel={() => setEditingProfileId("")}
                                 onSaved={load}
@@ -3779,7 +3930,7 @@ export function MainMintrudRegistriesPage({ onFrdo }) {
                                 || obligation.regulatory_program_type === FRDO_PO_PROGRAM_TYPE
                               ) ? (
                                 activeRegistry === "mintrud" ? (
-                                  <MintrudContextForm
+                                  <MintrudContextForm applicabilityApi={ownedApi} onApplicabilityRefresh={refreshMintrudReadiness}
                                     key={`${obligation.id}-mintrud-context-${obligation.mintrud_context?.protocol_number || ""}-${obligation.mintrud_context?.knowledge_check_date || ""}-${obligation.mintrud_context?.knowledge_check_result || ""}`}
                                     obligation={obligation}
                                     busy={Boolean(busyKey)}
@@ -3809,7 +3960,7 @@ export function MainMintrudRegistriesPage({ onFrdo }) {
                                 />
                               ) : null}
                               {activeRegistry === "mintrud" ? (
-                                <MintrudContextForm
+                                <MintrudContextForm applicabilityApi={ownedApi} onApplicabilityRefresh={refreshMintrudReadiness}
                                   key={`${obligation.id}-mintrud-context-${obligation.mintrud_context?.protocol_number || ""}-${obligation.mintrud_context?.knowledge_check_date || ""}-${obligation.mintrud_context?.knowledge_check_result || ""}`}
                                   obligation={obligation}
                                   busy={Boolean(busyKey)}

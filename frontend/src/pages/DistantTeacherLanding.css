@@ -1,0 +1,40 @@
+.dt-landing{max-width:1320px;margin:auto;color:#121d3c;--dt-blue:#1254ff}
+.dt-landing *{box-sizing:border-box}
+.dt-landing-hero{position:relative;isolation:isolate;display:grid;grid-template-columns:1.2fr 1fr;align-items:center;min-height:380px;overflow:hidden;border:1px solid white;border-radius:24px;background:linear-gradient(112deg,#f8fcff 3%,#e6f2ff 62%,#edf7ff);box-shadow:0 8px 25px #6dabe00d}
+.dt-landing-waves{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+.dt-landing-copy{min-width:0;padding:32px 0 32px 46px;position:relative;z-index:1}
+.dt-landing-eyebrow{display:inline-flex;align-items:center;gap:8px;border-radius:30px;padding:8px 16px;background:#e5f1ff;font-size:10px;font-weight:800;color:var(--dt-blue)}
+.dt-landing-eyebrow span{width:7px;height:7px;border-radius:50%;background:var(--dt-blue)}
+.dt-landing h1{font-size:clamp(30px,4.05vw,58px);font-weight:950;letter-spacing:-.045em;line-height:.99;margin:18px 0 10px;overflow-wrap:anywhere}
+.dt-landing h1 span{display:block;color:var(--dt-blue)}
+.dt-landing-subtitle{font-size:16px;line-height:1.45;margin:0 0 13px;max-width:640px}
+.dt-landing-description{font-size:13px;line-height:1.55;max-width:570px;margin:0 0 21px}
+.dt-landing-auth{display:inline-flex;justify-content:center;align-items:center;gap:12px;background:var(--dt-blue);color:white;padding:13px 26px;border-radius:12px;font-size:15px;font-weight:700;box-shadow:0 5px 12px #1254ff16;text-decoration:none;transition:background .2s,transform .2s}
+.dt-landing-auth:hover{background:#003fe0;transform:translateY(-1px)}
+.dt-landing-auth:focus-visible{outline:3px solid #163474;outline-offset:4px}
+.dt-landing-art{width:100%;align-self:end;min-width:0;max-height:390px}
+.dt-landing-strip{display:grid;grid-template-columns:310px 1fr;align-items:center;gap:26px;margin-top:20px;padding:24px 26px;background:#ffffffed;border:1px solid white;border-radius:20px;box-shadow:0 4px 20px #79a9d50a}
+.dt-landing-section-title{display:flex;align-items:flex-start;gap:16px;min-width:0;padding-right:22px;border-right:1px solid #dfeaff}
+.dt-landing-section-title>svg{width:31px;height:31px;flex:none;color:#2463ff;stroke-width:1.7}
+.dt-landing h2{font-size:18px;line-height:1.25;font-weight:850;margin:0 0 7px;letter-spacing:-.025em}
+.dt-landing-section-title p{font-size:11px;line-height:1.4;margin:0;color:#384760}
+.dt-landing-documents{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;min-width:0}
+.dt-landing-document{display:flex;align-items:center;text-align:left;gap:12px;min-width:0;padding:16px 14px;background:linear-gradient(135deg,#f5f9ff,#edf5ff);border:1px solid #e5efff;border-radius:12px;color:#172442;text-decoration:none}
+.dt-landing-document:disabled{opacity:1;cursor:not-allowed}
+.dt-landing-document>svg:first-child{color:#2463ff;width:25px;height:25px;flex:none;stroke-width:1.7}
+.dt-landing-document>svg:last-child{margin-left:auto;flex:none;color:#8ba1c6;width:13px}
+.dt-landing-document span{font-size:10px;line-height:1.4;font-weight:700;overflow-wrap:anywhere}
+.dt-landing-document small{display:block;font-size:9px;line-height:1.4;font-weight:400;color:#617089;margin-top:5px}
+.dt-landing-document[href]:hover{border-color:#8bb6ff;background:#e3efff}
+.dt-landing-steps{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:30px}
+.dt-landing-steps li{display:flex;gap:16px;align-items:flex-start;position:relative;min-width:0}
+.dt-landing-steps li:not(:last-child):after{content:"";position:absolute;top:22px;left:calc(100% + 4px);width:22px;border-top:1px solid #a6ceff}
+.dt-landing-step-icon{position:relative;display:grid;place-items:center;flex:none;width:48px;height:51px;border-radius:14px;background:linear-gradient(#eef7ff,#dcedff);color:#0875ff}
+.dt-landing-step-icon>svg{width:28px;height:28px;stroke-width:1.5}
+.dt-landing-step-icon span{position:absolute;top:-13px;left:14px;border-radius:50%;background:#165bff;color:white;width:19px;height:19px;text-align:center;font-size:12px;font-weight:700;line-height:19px;border:2px solid #fff}
+.dt-landing h3{font-size:12px;line-height:1.25;font-weight:800;margin:0 0 7px}
+.dt-landing-steps p{font-size:11px;line-height:1.5;margin:0;color:#384760}
+.dt-landing-expert-note{font-size:11px;line-height:1.6;color:#586880;text-align:center;margin:15px auto 0;max-width:800px}
+@media(max-width:1100px){.dt-landing-strip{grid-template-columns:250px 1fr;gap:20px;padding:22px}.dt-landing-documents{gap:9px}.dt-landing-document{padding:13px 10px;gap:7px}.dt-landing-document>svg:last-child{display:none}.dt-landing-steps{gap:24px}.dt-landing-steps li{gap:10px}.dt-landing-copy{padding-left:30px}.dt-landing-subtitle{font-size:14px}.dt-landing-description{font-size:12px}.dt-landing-section-title{gap:12px}}
+@media(max-width:900px){.dt-landing-strip{grid-template-columns:1fr}.dt-landing-section-title{border:0;padding:0}.dt-landing h2{font-size:20px}.dt-landing-hero{min-height:350px}.dt-landing-copy{padding:26px 0 26px 26px}.dt-landing-auth{font-size:13px;padding:12px 17px}.dt-landing-document span{font-size:11px}.dt-landing-document small{font-size:10px}.dt-landing-steps{padding-top:10px}}
+@media(max-width:600px){.dt-landing-hero{grid-template-columns:1fr;border-radius:20px}.dt-landing-copy{padding:24px 22px 0}.dt-landing h1{font-size:clamp(28px,8.5vw,46px);letter-spacing:-.04em;line-height:1.05}.dt-landing-subtitle{font-size:14px}.dt-landing-description{font-size:12px}.dt-landing-auth{width:100%;padding:13px 10px;font-size:13px}.dt-landing-art{height:230px;max-width:380px;justify-self:center;margin-top:-6px}.dt-landing-strip{padding:24px 20px;margin-top:16px;border-radius:18px;gap:20px}.dt-landing-documents{grid-template-columns:1fr;gap:10px}.dt-landing-document{padding:15px;gap:14px}.dt-landing-document span{font-size:13px}.dt-landing-document>svg:last-child{display:block}.dt-landing-steps{grid-template-columns:1fr;gap:30px;padding-top:6px}.dt-landing-steps li{gap:18px;align-items:center}.dt-landing-steps li:not(:last-child):after{left:24px;top:calc(100% + 5px);width:0;height:19px;border-top:0;border-left:1px solid #a6ceff}.dt-landing h3{font-size:14px}.dt-landing-steps p{font-size:12px}.dt-landing-expert-note{font-size:11px;padding:0 12px}}

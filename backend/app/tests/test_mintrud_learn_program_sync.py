@@ -49,7 +49,11 @@ class FakeSession(FenceSession):
         self.flush_count = 0
 
     async def execute(self, _query, params=None):
-        if str(_query).startswith(('SHOW', 'SELECT pg_advisory')):
+        sql = str(_query)
+        if sql.startswith(('SHOW', 'SELECT pg_advisory')) or sql in (
+            "SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout'",
+            "SELECT set_config('lock_timeout', :value, true)",
+        ):
             return await super().execute(_query, params)
         return FakeExecuteResult(
             self.existing

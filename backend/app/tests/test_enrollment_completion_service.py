@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
+from datetime import date
+from fastapi import HTTPException
+import app.db.base
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
@@ -15,11 +19,107 @@ from app.services.enrollment_completion import (
 
 
 class FakeSession:
-    def __init__(self):
+    def __init__(self, enrollment):
+        self.enrollment = enrollment
         self.flush_calls = 0
         self.commit_calls = 0
+        self.autoflush = True
+        self.read_calls = []
+        self.persisted_status = enrollment.status
+
+        self.existing_document = SimpleNamespace(id=str(uuid4()))
+        self.existing_obligations = [
+            SimpleNamespace(registry="frdo"),
+            SimpleNamespace(registry="mintrud"),
+        ]
+
+        self.source = (
+            completion_service.Course(
+                id=enrollment.course_id,
+                regulatory_program_type="vocational_training",
+                frdo_requirement_mode="auto",
+                mintrud_requirement_mode="auto",
+            ),
+            completion_service.User(
+                id=enrollment.user_id,
+                full_name="Synthetic Learner",
+            ),
+            completion_service.LearnerProfile(
+                user_id=enrollment.user_id,
+                last_name="Synthetic",
+                first_name="Learner",
+                birth_date=date(1990, 1, 1),
+                sex="female",
+                citizenship_country_code="643",
+                snils="001-001-998 00",
+                no_middle_name=True,
+            ),
+            None,
+        )
+
+    @property
+    @contextmanager
+    def no_autoflush(self):
+        previous = self.autoflush
+        self.autoflush = False
+        try:
+            yield
+        finally:
+            self.autoflush = previous
+
+    async def execute(self, statement):
+        assert self.autoflush is False
+        assert self.enrollment.status != "completed"
+        assert [x["entity"] for x in statement.column_descriptions] == [
+            completion_service.Course,
+            completion_service.User,
+            completion_service.LearnerProfile,
+            completion_service.EnrollmentEmploymentDetails,
+        ]
+        assert statement.get_execution_options()["populate_existing"] is True
+        assert set(statement.compile().params.values()) == {
+            self.enrollment.id,
+            self.enrollment.user_id,
+            self.enrollment.course_id,
+        }
+        self.read_calls.append("readiness")
+        return SimpleNamespace(one_or_none=lambda: self.source)
+
+    async def scalar(self, statement):
+        assert self.autoflush is False
+        assert set(statement.compile().params.values()) == {
+            self.enrollment.id
+        }
+
+        description = statement.column_descriptions[0]
+
+        if (
+            description["entity"] is completion_service.Enrollment
+            and description["name"] == "status"
+        ):
+            self.read_calls.append("persisted_status")
+            return self.persisted_status
+
+        if description["entity"] is completion_service.DocumentRecord:
+            self.read_calls.append("existing_document")
+            return self.existing_document
+
+        raise AssertionError("Unexpected scalar query")
+
+    async def scalars(self, statement):
+        assert self.autoflush is False
+        assert statement.column_descriptions[0]["entity"] is (
+            completion_service.RegistryObligation
+        )
+        assert set(statement.compile().params.values()) == {
+            self.enrollment.id
+        }
+        self.read_calls.append("existing_obligations")
+        return SimpleNamespace(all=lambda: self.existing_obligations)
 
     async def flush(self):
+        assert self.autoflush is True
+        assert self.enrollment.status == 'completed'
         self.flush_calls += 1
 
     async def commit(self):
@@ -124,7 +224,7 @@ def test_fresh_completion_sets_status_and_timestamps(
         )
 
         enrollment = build_enrollment()
-        session = FakeSession()
+        session = FakeSession(enrollment)
 
         result = await ensure_enrollment_completed(
             enrollment=enrollment,
@@ -197,7 +297,7 @@ def test_explicit_completion_timestamp_is_used_when_missing(
         )
 
         enrollment = build_enrollment()
-        session = FakeSession()
+        session = FakeSession(enrollment)
 
         result = await ensure_enrollment_completed(
             enrollment=enrollment,
@@ -264,7 +364,7 @@ def test_existing_first_completion_timestamp_is_never_overwritten(
             completed_at=first_completed_at,
         )
 
-        session = FakeSession()
+        session = FakeSession(enrollment)
 
         result = await ensure_enrollment_completed(
             enrollment=enrollment,
@@ -294,10 +394,22 @@ def test_existing_first_completion_timestamp_is_never_overwritten(
             is False
         )
 
+        assert events == []
+        assert session.flush_calls == 0
+        assert session.commit_calls == 0
+        assert session.autoflush is True
+        assert result.document is session.existing_document
+        assert result.obligations == {
+            row.registry: row for row in session.existing_obligations
+        }
+        assert session.read_calls == [
+            "persisted_status", "existing_document", "existing_obligations"
+        ]
+
     asyncio.run(case())
 
 
-def test_existing_completed_at_backfills_missing_started_at(
+def test_existing_completed_at_preserves_missing_started_at(
     monkeypatch,
 ) -> None:
     async def case():
@@ -322,7 +434,7 @@ def test_existing_completed_at_backfills_missing_started_at(
             completed_at=first_completed_at,
         )
 
-        session = FakeSession()
+        session = FakeSession(enrollment)
 
         result = await ensure_enrollment_completed(
             enrollment=enrollment,
@@ -333,18 +445,25 @@ def test_existing_completed_at_backfills_missing_started_at(
             enrollment.completed_at
             == first_completed_at
         )
-        assert (
-            enrollment.started_at
-            == first_completed_at
-        )
-        assert (
-            result.started_at_was_set
-            is True
-        )
+        assert enrollment.started_at is None
+        assert result.started_at_was_set is False
+        assert result.was_already_completed is True
         assert (
             result.completed_at_was_set
             is False
         )
+
+        assert events == []
+        assert session.flush_calls == 0
+        assert session.commit_calls == 0
+        assert session.autoflush is True
+        assert result.document is session.existing_document
+        assert result.obligations == {
+            row.registry: row for row in session.existing_obligations
+        }
+        assert session.read_calls == [
+            "persisted_status", "existing_document", "existing_obligations"
+        ]
 
     asyncio.run(case())
 
@@ -383,7 +502,7 @@ def test_existing_started_at_is_preserved_on_first_completion(
             completed_at=None,
         )
 
-        session = FakeSession()
+        session = FakeSession(enrollment)
 
         result = await ensure_enrollment_completed(
             enrollment=enrollment,
@@ -426,7 +545,7 @@ def test_document_is_created_before_obligations_and_passed_through(
         )
 
         enrollment = build_enrollment()
-        session = FakeSession()
+        session = FakeSession(enrollment)
 
         result = await ensure_enrollment_completed(
             enrollment=enrollment,
@@ -504,7 +623,7 @@ def test_downstream_error_propagates_without_commit(
         )
 
         enrollment = build_enrollment()
-        session = FakeSession()
+        session = FakeSession(enrollment)
 
         with pytest.raises(
             RuntimeError,
@@ -523,5 +642,51 @@ def test_downstream_error_propagates_without_commit(
         assert enrollment.completed_at is not None
         assert session.flush_calls == 1
         assert session.commit_calls == 0
+
+    asyncio.run(case())
+
+
+@pytest.mark.parametrize(
+    "failure, expected_code",
+    [
+        ("incomplete_profile", "completion.profile_incomplete"),
+        ("missing_source", "completion.source_unavailable"),
+        ("unpersisted_completion", "completion.unpersisted_completed_status"),
+    ],
+)
+def test_completion_denial_never_creates_artifacts(
+    monkeypatch, failure, expected_code
+):
+    async def case():
+        events = []
+        install_downstream_stubs(monkeypatch, events=events)
+
+        enrollment = build_enrollment(
+            status="completed" if failure == "unpersisted_completion"
+            else "active"
+        )
+        session = FakeSession(enrollment)
+
+        if failure == "incomplete_profile":
+            session.source[2].first_name = None
+        elif failure == "missing_source":
+            session.source = None
+        else:
+            session.persisted_status = "active"
+
+        before = dict(vars(enrollment))
+
+        with pytest.raises(HTTPException) as exc:
+            await ensure_enrollment_completed(
+                enrollment=enrollment, session=session
+            )
+
+        assert exc.value.status_code == 409
+        assert exc.value.detail["code"] == expected_code
+        assert vars(enrollment) == before
+        assert events == []
+        assert session.flush_calls == 0
+        assert session.commit_calls == 0
+        assert session.autoflush is True
 
     asyncio.run(case())

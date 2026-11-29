@@ -165,6 +165,9 @@ def test_account_middle_name_approval_invalidation_is_not_readiness_gated():
         not in pre_mutation
     )
 
+    assert "changed_fields=affected_fields" in pre_mutation
+    assert '{"middle_name"} if "no_middle_name" in changed_fields' in pre_mutation
+
     mutation_pos = function_source.index(
         "for field_name in changed_fields:",
         profile_create_pos,
@@ -181,8 +184,13 @@ def test_account_middle_name_approval_invalidation_is_not_readiness_gated():
     )
 
     readiness_gate_pos = function_source.index(
-        "if set(changed_fields).intersection(",
+        "if set(affected_fields).intersection(",
         invalidation_pos,
+    )
+
+    assert (
+        "changed_fields=affected_fields"
+        in function_source[invalidation_pos:readiness_gate_pos]
     )
 
     refresh_pos = function_source.index(

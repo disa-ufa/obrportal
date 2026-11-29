@@ -6,6 +6,7 @@ from app.models.course_lesson import CourseLesson
 from app.models.document_generation_event import DocumentGenerationEvent
 from app.models.document_record import DocumentRecord
 from app.models.enrollment import Enrollment
+from app.models.enrollment_employment_details import EnrollmentEmploymentDetails
 from app.models.frdo_registry_context import FrdoRegistryContext
 from app.models.import_batch import ImportBatch, ImportRow
 from app.models.learning_group import LearningGroup
@@ -43,6 +44,7 @@ __all__ = [
     "DocumentGenerationEvent",
     "DocumentRecord",
     "Enrollment",
+    "EnrollmentEmploymentDetails",
     "FrdoRegistryContext",
     "ImportBatch",
     "ImportRow",
@@ -65,3 +67,11 @@ __all__ = [
     "UserPasswordToken",
     "UserRole",
 ]
+
+
+# M4P9: register qualified competition and receipt models.
+from app.models.competition import Competition, CompetitionApplication
+from app.models.competition_material import CompetitionMaterial, CompetitionMaterialVersion, CompetitionSubmissionMaterial
+from app.models.competition_audit import CompetitionApplicationConsent, CompetitionApplicationEvent
+from app.models.competition_consent_revision import CompetitionConsentRevision
+import app.models.mintrud_external_registration as _mintrud_external_registration

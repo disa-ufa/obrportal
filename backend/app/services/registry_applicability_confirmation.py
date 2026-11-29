@@ -132,3 +132,58 @@ async def confirm_automatic_applicability(session, obligation, *, expectation, a
             },
         ))
     return {"saved": changed, "decision_version": record.decision_version}
+
+
+async def ensure_mintrud_approval_applicability(session, obligation, *, actor_id):
+    """Same exclusive request transaction as approval; never commit here.
+
+    Fresh approval persists the decision/event/audit. Protected history is
+    validated, never automatically overwritten using today's rule.
+    """
+    from app.services.registry_batch_transaction import KEY
+    from app.models.registry_applicability import RegistryApplicabilityEvent
+    from app.services.registry_batch_p0_policy import BatchApplicabilityInput, require_current_registry_batch_applicability
+    fence = session.info.get(KEY)
+    if fence is None:
+        raise conflict('transaction_required', 'Требуется защищённая транзакция утверждения.')
+    fence.require_session(session, 'exclusive')
+    current = await load_current_registry_applicability_inputs(session=session, obligation=obligation)
+    if current.evaluation.status != 'required':
+        raise conflict('rule_not_required', 'Текущее правило не подтверждает обязанность передачи в Минтруд.')
+    protected = obligation.status in PROTECTED_LIFECYCLE_STATUSES or any(
+        getattr(obligation, field, None) is not None for field in PROTECTED_FIELDS)
+    if protected:
+        record = await session.scalar(select(RegistryApplicabilityRecord).where(
+            RegistryApplicabilityRecord.enrollment_id == obligation.enrollment_id,
+            RegistryApplicabilityRecord.registry == 'mintrud',
+        ).with_for_update().execution_options(populate_existing=True))
+        if record is None:
+            raise conflict('missing', 'Нет сохранённого решения. Нужна историческая сверка, а не повторное утверждение.')
+        changed = False
+    else:
+        record, changed = await persist_registry_applicability(session=session,
+            enrollment_id=obligation.enrollment_id, evaluation=current.evaluation,
+            source='auto', input_fingerprint=current.fingerprint)
+    require_current_registry_batch_applicability(registry='mintrud', entries=[
+        BatchApplicabilityInput(obligation, record, current)])
+    event = await session.scalar(select(RegistryApplicabilityEvent.id).where(
+        RegistryApplicabilityEvent.applicability_id == record.id,
+        RegistryApplicabilityEvent.enrollment_id == obligation.enrollment_id,
+        RegistryApplicabilityEvent.registry == 'mintrud',
+        RegistryApplicabilityEvent.decision_version == record.decision_version,
+        RegistryApplicabilityEvent.decision == record.decision,
+        RegistryApplicabilityEvent.input_fingerprint == record.input_fingerprint,
+        RegistryApplicabilityEvent.rule_code == record.rule_code,
+        RegistryApplicabilityEvent.rule_version == record.rule_version,
+    ))
+    if event is None:
+        raise conflict('event_missing', 'История решения не подтверждена; требуется отдельная сверка.')
+    evidence = dict(applicability_id=record.id, decision_version=record.decision_version,
+        decision=record.decision, rule_code=record.rule_code, rule_version=record.rule_version,
+        input_fingerprint=record.input_fingerprint, applicability_event_id=event)
+    if changed:
+        session.add(AuditEvent(actor_user_id=actor_id, action='admin.mintrud_applicability_confirmed',
+            entity_type='registry_obligation', entity_id=obligation.id,
+            payload={**evidence, 'approval_transaction': True}))
+    await session.flush()  # Any event/audit failure aborts before approval is captured.
+    return evidence

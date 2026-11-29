@@ -4,6 +4,7 @@ import asyncio
 import os
 import re
 from hashlib import sha256
+from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 
 from sqlalchemy import select, text
@@ -38,7 +39,16 @@ def test_legacy_reapproval_batch_download_repeat_history_and_no_external_transit
     # Append-only applicability history is retained until the disposable
     # database is destroyed by its owning harness; never delete audit rows.
     marker = os.environ.get("OBRPORTAL_RECOVERY_DISPOSABLE_MARKER", "")
-    assert re.fullmatch(r"OBRPORTAL_STEP36F_SYNTHETIC_ONLY_[0-9a-f]{12}", marker)
+    assert re.fullmatch(r"OBRPORTAL_UNIFY_ACCOUNT_SYNTHETIC_ONLY_[0-9a-f]{12}_unify_account_01", marker)
+    parsed = urlsplit(str(settings.database_url))
+    assert parsed.scheme == "postgresql+asyncpg"
+    assert parsed.username == "obrtest" and parsed.hostname == "127.0.0.1"
+    assert parsed.port == 5432 and parsed.path == "/unify_account_01"
+    assert not parsed.query and not parsed.fragment
+    assert os.environ.get("TEST_BASE_URL") == "http://127.0.0.1:8000"
+    assert settings.production_exports_enabled is False
+    assert settings.mintrud_production_read_enabled is False
+    assert settings.local_mintrud_xml_export_enabled is False
 
     async def verify_disposable():
         engine = create_async_engine(str(settings.database_url))
@@ -51,7 +61,13 @@ def test_legacy_reapproval_batch_download_repeat_history_and_no_external_transit
                     "shobj_description(oid, 'pg_database') FROM pg_database "
                     "WHERE datname = current_database()"
                 ))).one()
-                assert tuple(identity) == ("regression_test", "regression_test", "127.0.0.1", marker)
+                assert tuple(identity) == ("unify_account_01", "obrtest", "127.0.0.1", marker)
+                assert (await connection.execute(text(
+                    "SELECT NOT rolsuper FROM pg_roles WHERE rolname = current_user"
+                ))).scalar_one() is True
+                assert (await connection.execute(text(
+                    "SELECT version_num FROM alembic_version"
+                ))).scalar_one() == "20261126_membership_reopen_guard"
                 await connection.rollback()
         finally:
             await engine.dispose()

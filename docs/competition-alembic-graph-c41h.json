@@ -1,0 +1,571 @@
+{
+  "count": 56,
+  "roots": [
+    "0001_initial_stage6"
+  ],
+  "heads": [
+    "20261122_material_c38b"
+  ],
+  "topological_order": [
+    "0001_initial_stage6",
+    "0002_learning_groups",
+    "0003_courses_enrollments",
+    "0004_document_records",
+    "0005_doc_storage_path",
+    "0006_document_verification_code",
+    "0007_unique_document_enrollment",
+    "0008_learning_group_members",
+    "0009_doc_revocation",
+    "0010_course_modules",
+    "0011_course_lessons",
+    "0012_lesson_progress",
+    "6413_doc_gen_meta",
+    "6414_doc_gen_events",
+    "6421_org_doc_profile",
+    "6422_lesson_blocks_schema",
+    "6423_quiz_attempts",
+    "a8695df8a57d",
+    "6424_assignment_submissions",
+    "6425_learner_profiles",
+    "6426_import_batches",
+    "6427_user_password_tokens",
+    "6428_import_batch_idempotency",
+    "6429_canonical_learner_role",
+    "6430_global_user_role_unique",
+    "20260805_org_profile_core",
+    "20260806_org_profile_offerings",
+    "20260806_org_profile_specialists",
+    "20260806_org_profile_recipients",
+    "20260810_org_profile_access",
+    "20260816_course_direction",
+    "20260817_course_publication",
+    "20260827_course_cover_image",
+    "20260904_compliance_registry",
+    "20260904_profile_registry_fields",
+    "20260905_mintrud_context",
+    "20260905_mintrud_scenario",
+    "20260909_registry_approval",
+    "20260917_mintrud_programs",
+    "20260918_registry_artifact_kind",
+    "20260923_mintrud_v109_domain",
+    "20260928_mintrud_batch",
+    "20260928_mintrud_batch_flow",
+    "20260929_mintrud_batch_results",
+    "20261002_frdo_context",
+    "20261007_frdo_po_document_type",
+    "20261008_registry_batch_frdo",
+    "20261013_registry_applicability",
+    "20261021_registry_approval_event",
+    "20261102_mintrud_protocol_drafts",
+    "20261102_mintrud_protocol_fixed",
+    "20261103_mintrud_protocol_signed",
+    "20261117_enrollment_employment",
+    "20261122_distant_teacher_c32b3",
+    "20261122_consent_c36b",
+    "20261122_material_c38b"
+  ],
+  "nodes": {
+    "0001_initial_stage6": {
+      "file": "0001_initial_stage6.py",
+      "parents": [],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "8a21ea7f9c14762a52ff5a0a2b73de4899e05c8bf4d24eb21d3181d727e59815"
+    },
+    "0002_learning_groups": {
+      "file": "0002_learning_groups.py",
+      "parents": [
+        "0001_initial_stage6"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "d192ea0e8512cf1f641f350d9413650a870b71d4aec01a9eb31c98880229a019"
+    },
+    "0003_courses_enrollments": {
+      "file": "0003_courses_enrollments.py",
+      "parents": [
+        "0002_learning_groups"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "ae040a108c9423bea97401e4957b518271c9cead7a19919efe14a25beead2f2e"
+    },
+    "0004_document_records": {
+      "file": "0004_document_records.py",
+      "parents": [
+        "0003_courses_enrollments"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "d67cfa496a4984c99830ed834c57fee59e7df2c43f294a7047177fee06025d17"
+    },
+    "0005_doc_storage_path": {
+      "file": "0005_doc_storage_path.py",
+      "parents": [
+        "0004_document_records"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "e9faf595f5109179b3443ea27c315a13fbe9d8fe681cf74a18fc2ca33af5c607"
+    },
+    "0006_document_verification_code": {
+      "file": "0006_document_verification_code.py",
+      "parents": [
+        "0005_doc_storage_path"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "ec78026b4e2c52a6db57ad89304332b772f7d1d4744883c38c0d082967d7bfc6"
+    },
+    "0007_unique_document_enrollment": {
+      "file": "0007_unique_document_enrollment.py",
+      "parents": [
+        "0006_document_verification_code"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "a241884199f28012559c07d24cfabb7a6b7ee19d71ff2e30cc86564bc2d11085"
+    },
+    "0008_learning_group_members": {
+      "file": "0008_learning_group_members.py",
+      "parents": [
+        "0007_unique_document_enrollment"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "530581b08b27f96b242096d0798de3f2665ca0aedf92ed6ff025d9779196d2e8"
+    },
+    "0009_doc_revocation": {
+      "file": "0009_doc_revocation.py",
+      "parents": [
+        "0008_learning_group_members"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "13766e80fa8c42aef8679a0fb3f046093832c4976a9ccab268ed000e860aa6f5"
+    },
+    "0010_course_modules": {
+      "file": "0010_course_modules.py",
+      "parents": [
+        "0009_doc_revocation"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "53c2f543b1c62784b3336c4523bc1612439511ba7994311b86f298d3221b9802"
+    },
+    "0011_course_lessons": {
+      "file": "0011_course_lessons.py",
+      "parents": [
+        "0010_course_modules"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "196cb54c96b8cec56670e5e6cfd7f64439bce88337d19a82e1222676618d8339"
+    },
+    "0012_lesson_progress": {
+      "file": "0012_lesson_progress.py",
+      "parents": [
+        "0011_course_lessons"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "579f43dce9848b65792014134866735c19f9691e27322f2814b4b595cd8e00f1"
+    },
+    "20260805_org_profile_core": {
+      "file": "20260805_organization_profile_core.py",
+      "parents": [
+        "6430_global_user_role_unique"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "aba0a2245866d34b516500cd2dafd4f32c08782542ae6a7159450718bf5a20ac"
+    },
+    "20260806_org_profile_offerings": {
+      "file": "20260806_organization_profile_offerings.py",
+      "parents": [
+        "20260805_org_profile_core"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "a7f481977b1183cdee81ae8cb2907867b11f0414a3f016b6cf2468afeb950380"
+    },
+    "20260806_org_profile_recipients": {
+      "file": "20260806_organization_profile_recipient_categories.py",
+      "parents": [
+        "20260806_org_profile_specialists"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "7efc05c32a8ab054d069ebd4f19aa59dc5915af03b998c0b838cd9401df19b6d"
+    },
+    "20260806_org_profile_specialists": {
+      "file": "20260806_organization_profile_specialists.py",
+      "parents": [
+        "20260806_org_profile_offerings"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "83796b587bf7f2578f9add87dcec19e9ffd140b6d1a88a4e1e6ecbeb929e28c2"
+    },
+    "20260810_org_profile_access": {
+      "file": "20260810_organization_profile_accessibility.py",
+      "parents": [
+        "20260806_org_profile_recipients"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "2813926fb6ec81b00bba8155c92e5c019cdb6bdc7f970b232708210f04e0dfe2"
+    },
+    "20260816_course_direction": {
+      "file": "20260816_course_direction.py",
+      "parents": [
+        "20260810_org_profile_access"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "3f23e3fb101cc9096f840464e6d4139e9610f719750f97db32159ac87ae4beaa"
+    },
+    "20260817_course_publication": {
+      "file": "20260817_course_publication_state.py",
+      "parents": [
+        "20260816_course_direction"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "8fd78de53897fbb7d5369bc4ac91ca7e2c6bfcc05a32a0f20891b2d89c9f2c57"
+    },
+    "20260827_course_cover_image": {
+      "file": "20260827_course_cover_image.py",
+      "parents": [
+        "20260817_course_publication"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "e216c009583979f32323747fa60894d50bcd0172cf1c41eff1b611445ca651cc"
+    },
+    "20260904_compliance_registry": {
+      "file": "20260904_compliance_registry_foundation.py",
+      "parents": [
+        "20260827_course_cover_image"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "476ed2a70ca88b416361af9875ed6aea9d8491ca90a21355651445fb38447f1e"
+    },
+    "20260904_profile_registry_fields": {
+      "file": "20260904_learner_profile_registry_fields.py",
+      "parents": [
+        "20260904_compliance_registry"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "afa379af3b672acea44b8f49e4628a85ffaa479139b3ef03b20d078da346b1f8"
+    },
+    "20260905_mintrud_context": {
+      "file": "20260905_mintrud_registry_context.py",
+      "parents": [
+        "20260904_profile_registry_fields"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "a57e16895f90a3c4400d9700d95729a1ae42ed732319c059f129326b88aec2bf"
+    },
+    "20260905_mintrud_scenario": {
+      "file": "20260905_mintrud_reporting_scenario.py",
+      "parents": [
+        "20260905_mintrud_context"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "88d6bc0fd81c1c7f8f6e8c51edd2943df884ab69684acbc3c85b084f4342b2a7"
+    },
+    "20260909_registry_approval": {
+      "file": "20260909_registry_approval.py",
+      "parents": [
+        "20260905_mintrud_scenario"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "7775be3b884ff8ca4227d473d3baf91b16676148de9f2d35a8af221cc366b8bb"
+    },
+    "20260917_mintrud_programs": {
+      "file": "20260917_mintrud_learn_programs.py",
+      "parents": [
+        "20260909_registry_approval"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "ffdee446d184f798045c2356f342f341e5da624c237088a556ed1081255a9f08"
+    },
+    "20260918_registry_artifact_kind": {
+      "file": "20260918_registry_attempt_artifact_kind.py",
+      "parents": [
+        "20260917_mintrud_programs"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "af9bc7319a60e5d42b28f476e9941bfe278c78a99eb7fa185f2aaf540188ab26"
+    },
+    "20260923_mintrud_v109_domain": {
+      "file": "20260923_mintrud_v109_domain.py",
+      "parents": [
+        "20260918_registry_artifact_kind"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "4448afa9a06ee70dc99ab2c04806bc05a9245f5ceedff682352f62892c9e5c97"
+    },
+    "20260928_mintrud_batch_flow": {
+      "file": "20260928_mintrud_batch_lifecycle.py",
+      "parents": [
+        "20260928_mintrud_batch"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "6b1418f17c3d30e4c40b41c0efc3224a2ff25ec4bed3a2f190b173423103ebc9"
+    },
+    "20260928_mintrud_batch": {
+      "file": "20260928_mintrud_submission_batches.py",
+      "parents": [
+        "20260923_mintrud_v109_domain"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "32d09881481953d12d742e41d7e58ed8efce5e5e60b927bb3dce7077b1169867"
+    },
+    "20260929_mintrud_batch_results": {
+      "file": "20260929_mintrud_batch_results.py",
+      "parents": [
+        "20260928_mintrud_batch_flow"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "849d358054334f78755c6665f9f566ca9f4fbf94634fff1486e4bc76fbff096c"
+    },
+    "20261002_frdo_context": {
+      "file": "20261002_frdo_registry_context.py",
+      "parents": [
+        "20260929_mintrud_batch_results"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "8cad216fa65df3acbc0d1e0ad5b2d8c29dca3242fb0460e926988f71db435274"
+    },
+    "20261007_frdo_po_document_type": {
+      "file": "20261007_frdo_po_document_type.py",
+      "parents": [
+        "20261002_frdo_context"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "7060ce047de803b5a781cbbed0032e3a3e7d96fc3ebb99b19101f6c48cdf5a6b"
+    },
+    "20261008_registry_batch_frdo": {
+      "file": "20261008_registry_batch_frdo.py",
+      "parents": [
+        "20261007_frdo_po_document_type"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "ce48799193c1989efed8d583949a8b76923bf9fb257d60647ed80712209339e0"
+    },
+    "20261013_registry_applicability": {
+      "file": "20261013_registry_applicability.py",
+      "parents": [
+        "20261008_registry_batch_frdo"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "d226e853122640c07a0a4bffcdd77ddbed5db67d362fcf493cb46788afeee8a5"
+    },
+    "20261021_registry_approval_event": {
+      "file": "20261021_registry_approval_event.py",
+      "parents": [
+        "20261013_registry_applicability"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "e05d75ed65f44820910ac46c6911d95bd07ec610a381a89ac62794335931355d"
+    },
+    "20261102_mintrud_protocol_drafts": {
+      "file": "20261102_mintrud_knowledge_protocol_drafts.py",
+      "parents": [
+        "20261021_registry_approval_event"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "08d389beac7241b79c4e3d78363a8e4242747e643c898f65f2f73961f44170f2"
+    },
+    "20261102_mintrud_protocol_fixed": {
+      "file": "20261102_mintrud_protocol_fixed.py",
+      "parents": [
+        "20261102_mintrud_protocol_drafts"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "0fb4841ca744bf1eb138b14b4ee83665ab82c98c78112f638115acf0f82f72ea"
+    },
+    "20261103_mintrud_protocol_signed": {
+      "file": "20261103_mintrud_protocol_signed.py",
+      "parents": [
+        "20261102_mintrud_protocol_fixed"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "62b6f6113e2f551f9388c3c5f39db48c7d7d26450942cbb9c89ee01659848af9"
+    },
+    "20261117_enrollment_employment": {
+      "file": "20261117_enrollment_employment.py",
+      "parents": [
+        "20261103_mintrud_protocol_signed"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "cf0cc0ec65686b9ef3509c8cbaf5ccd9b5f686d983efc715b4fa5d32f7ff3c3a"
+    },
+    "20261122_consent_c36b": {
+      "file": "20261122_competition_consent_c36b.py",
+      "parents": [
+        "20261122_distant_teacher_c32b3"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "160527bb782e2df5ceff8369aff4048fb2d2be76f2493eab49863e8c481eb280"
+    },
+    "20261122_material_c38b": {
+      "file": "20261122_competition_material_c38b.py",
+      "parents": [
+        "20261122_consent_c36b"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "a959294e992efa227ba545f899ca64685d087e7c10cdf1b46ad115461d1b9e1e"
+    },
+    "20261122_distant_teacher_c32b3": {
+      "file": "20261122_distant_teacher_c32b3.py",
+      "parents": [
+        "20261117_enrollment_employment"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "3055cfeac09303f9319d7fdb2f316f58fe05517146b66d68d87937b94cf0b74d"
+    },
+    "6413_doc_gen_meta": {
+      "file": "6413_document_generation_metadata.py",
+      "parents": [
+        "0012_lesson_progress"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "a1a303251766145e69aa40390e327cd7900ec4a78f292e78b5f7179f833498e2"
+    },
+    "6414_doc_gen_events": {
+      "file": "6414_document_generation_events.py",
+      "parents": [
+        "6413_doc_gen_meta"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "ca580f15dc1a79ae51a28510ab2d50d8c40aa8f4e2afdb8bbe330eee71f279e9"
+    },
+    "6421_org_doc_profile": {
+      "file": "6421_organization_document_profile.py",
+      "parents": [
+        "6414_doc_gen_events"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "382d14dbff844a4741206c9320807d5a721142331421380adb1e67e1fd84b24d"
+    },
+    "6422_lesson_blocks_schema": {
+      "file": "6422_lesson_blocks_schema_foundation.py",
+      "parents": [
+        "6421_org_doc_profile"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "5943a508ed40ff46a788f0c07f129b7520245cd54fb16a7e83a6160de78614dd"
+    },
+    "6423_quiz_attempts": {
+      "file": "6423_quiz_attempts.py",
+      "parents": [
+        "6422_lesson_blocks_schema"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "68ee0e003ae1151fc1fb76664a120b6867c39029b1c5ec3e988c1c15b1381ce6"
+    },
+    "6424_assignment_submissions": {
+      "file": "6424_assignment_submissions.py",
+      "parents": [
+        "a8695df8a57d"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "de7a8cc0dc5d3f329d52ffadd8bf17e379ead098936f62b63eab6f4f42be0560"
+    },
+    "6425_learner_profiles": {
+      "file": "6425_learner_profiles.py",
+      "parents": [
+        "6424_assignment_submissions"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "d24f9111adae5ee82441eedf726ebc41ec7cf32341aaa6e892d9dfed9fefeee7"
+    },
+    "6426_import_batches": {
+      "file": "6426_import_batches.py",
+      "parents": [
+        "6425_learner_profiles"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "d6064050975cc6e8ca272116baa04d361f54f5bce23f7e89322999c6dca06da4"
+    },
+    "6427_user_password_tokens": {
+      "file": "6427_user_password_tokens.py",
+      "parents": [
+        "6426_import_batches"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "439a92ebf7c4f5a7abfb3c98dc67fb6169500e5102d896c89c37adfa8b149997"
+    },
+    "6428_import_batch_idempotency": {
+      "file": "6428_import_batch_idempotency.py",
+      "parents": [
+        "6427_user_password_tokens"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "21c847833a0f6df5c9077a5b257040c09aaa78da0792d694f4b42d6a7e414615"
+    },
+    "6429_canonical_learner_role": {
+      "file": "6429_canonical_learner_role.py",
+      "parents": [
+        "6428_import_batch_idempotency"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "771f89377e12ea9fb0b7ed8e4381ead9de4a65d488a7f691cc513d4547a65bac"
+    },
+    "6430_global_user_role_unique": {
+      "file": "6430_global_user_role_uniqueness.py",
+      "parents": [
+        "6429_canonical_learner_role"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "126ffc4f132978b0fd42b3806b8f6dd580297b6878a961b23eae9e9261838fe8"
+    },
+    "a8695df8a57d": {
+      "file": "a8695df8a57d_mark_completion_documents_available.py",
+      "parents": [
+        "6423_quiz_attempts"
+      ],
+      "dependencies": [],
+      "branch_labels": [],
+      "sha256": "7771a36cc75c13a27ecda13e3e58eecb2a8026016fa42682ec3957946a0d6826"
+    }
+  }
+}

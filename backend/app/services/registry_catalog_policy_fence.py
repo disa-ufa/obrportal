@@ -126,7 +126,11 @@ async def begin_registry_catalog_policy_fence(
     if not isinstance(session.bind, AsyncEngine) or session.bind.dialect.name != 'postgresql':
         raise RegistryCatalogFenceError('registry.catalog_postgresql_engine_required')
     # Select the first factory C mode before any SQL. Never upgrade shared C.
-    from app.services.registry_session_coordination import MODE_KEY, RegistryCoordinatedSession
+    from app.services.registry_session_coordination import (
+        MODE_KEY,
+        RegistryCoordinatedSession,
+        acquire_catalog_lock_async,
+    )
     coordinated = isinstance(getattr(session, "sync_session", None), RegistryCoordinatedSession)
     if coordinated:
         session.info[MODE_KEY] = mode
@@ -135,10 +139,7 @@ async def begin_registry_catalog_policy_fence(
         with session.no_autoflush:
             _require_clean_lockset_transaction(session)
             await _assert_read_committed(session)
-            await session.execute(text(_SQL[mode]), {
-                'namespace': CATALOG_POLICY_NAMESPACE,
-                'resource': CATALOG_POLICY_RESOURCE,
-            })
+            await acquire_catalog_lock_async(session, mode)
         if coordinated:
             session.info.pop(MODE_KEY, None)
         return RegistryCatalogPolicyFence(session, transaction, mode,

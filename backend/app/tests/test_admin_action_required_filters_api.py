@@ -338,6 +338,7 @@ def test_admin_documents_action_required_filter() -> None:
 
 
 def test_admin_enrollments_action_required_filter() -> None:
+    require_unify_admin_database()
     token = login()
     user_id = get_user_id_by_email(token, LEARNER_EMAIL)
 
@@ -349,6 +350,19 @@ def test_admin_enrollments_action_required_filter() -> None:
         for status_value in ["assigned", "active", "completed", "cancelled"]:
             course = create_course(token, title=f"{prefix} {status_value}")
             created_courses.append(course)
+            if status_value == "completed":
+                login_status, auth = request_json(
+                    "POST",
+                    "/api/v1/auth/login",
+                    {
+                        "email": LEARNER_EMAIL,
+                        "password": os.environ["TEST_LEARNER_PASSWORD"],
+                    },
+                )
+                assert login_status == 200, auth
+                prepare_unify_completion_fixture(
+                    token, auth["access_token"], course["id"]
+                )
             created_enrollments.append(
                 create_enrollment(
                     token,
@@ -391,15 +405,147 @@ def test_admin_enrollments_action_required_filter() -> None:
         assert isinstance(non_required_enrollments, list)
         assert {item["status"] for item in non_required_enrollments} == {"active", "cancelled"}
     finally:
-        for enrollment in created_enrollments:
-            delete_admin_documents_for_enrollment(
-                token,
-                str(enrollment["id"]),
-            )
-            delete_ignore(
-                token,
-                f"/api/v1/admin/enrollments/{enrollment['id']}",
-            )
+        # Synthetic history is retained until database teardown.
+        pass
 
-        for course in created_courses:
-            delete_ignore(token, f"/api/v1/admin/courses/{course['id']}")
+def require_unify_admin_database():
+
+    import asyncio
+    import os
+    import re
+
+    from sqlalchemy import text
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from app.core.config import settings
+
+    marker = os.environ["UNIFY_ADMIN_TEST_DB_MARKER"]
+    url = make_url(str(settings.database_url))
+
+    assert url.host == "127.0.0.1"
+    assert url.port == 5432
+    assert url.username == "obrtest"
+
+    if url.database == "regression_test":
+
+        assert re.fullmatch(
+            r"OBRPORTAL_STEP36F_SYNTHETIC_ONLY_[0-9a-f]{12}",
+            marker
+        )
+
+        assert os.environ[
+            "OBRPORTAL_RECOVERY_DISPOSABLE_MARKER"
+        ] == marker
+
+    else:
+
+        assert url.database == "unify_account_01"
+
+        assert re.fullmatch(
+            r"OBRPORTAL_UNIFY_ACCOUNT_SYNTHETIC_ONLY_"
+            r"[0-9a-f]{12}_unify_account_01",
+            marker
+        )
+
+    assert set(os.listdir("/sys/class/net")) == {"lo"}
+    assert os.environ["TEST_BASE_URL"] == "http://127.0.0.1:8000"
+    assert settings.production_exports_enabled is False
+    assert settings.local_mintrud_xml_export_enabled is False
+    assert settings.mintrud_production_read_enabled is False
+    assert settings.email_delivery_enabled is False
+
+    async def check():
+
+        engine = create_async_engine(
+            str(settings.database_url),
+            hide_parameters=True
+        )
+
+        try:
+
+            async with engine.connect() as connection:
+
+                await connection.execute(
+                    text("SET TRANSACTION READ ONLY")
+                )
+
+                row = (
+                    await connection.execute(text(
+                        "SELECT current_database(), current_user, "
+                        "host(inet_server_addr()), "
+                        "current_setting('server_version_num'), "
+                        "shobj_description(oid,'pg_database') "
+                        "FROM pg_database "
+                        "WHERE datname=current_database()"
+                    ))
+                ).one()
+
+                assert tuple(row) == (
+                    url.database,
+                    "obrtest",
+                    "127.0.0.1",
+                    "160013",
+                    marker
+                )
+
+                await connection.rollback()
+
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def prepare_unify_completion_fixture(
+    admin_token, learner_token, course_id
+):
+
+    require_unify_admin_database()
+
+    status, course = request_json(
+        "PATCH",
+        f"/api/v1/admin/courses/{course_id}",
+        {
+            "mintrud_requirement_mode": "not_required",
+            "frdo_requirement_mode": "not_required",
+        },
+        token=admin_token,
+    )
+
+    assert status == 200, course
+    assert course["mintrud_requirement_mode"] == "not_required"
+    assert course["frdo_requirement_mode"] == "not_required"
+
+    status, profile = request_json(
+        "PATCH",
+        "/api/v1/account/profile",
+        {
+            "last_name": "Synthetic",
+            "first_name": "Learner",
+            "middle_name": "Test",
+            "birth_date": "1990-01-02",
+            "sex": "male",
+            "citizenship_country_code": "643",
+        },
+        token=learner_token,
+    )
+
+    assert status == 200, profile
+    assert profile["last_name"] == "Synthetic"
+    assert profile["first_name"] == "Learner"
+
+
+def assert_unify_completion_ready(
+    learner_token, enrollment_id
+):
+
+    status, readiness = request_json(
+        "GET",
+        f"/api/v1/account/courses/{enrollment_id}/completion-readiness",
+        token=learner_token,
+    )
+
+    assert status == 200, readiness
+    assert readiness["status"] == "ready", readiness
+    assert readiness["is_ready"] is True, readiness
+    assert readiness["policy_unresolved"] is False, readiness

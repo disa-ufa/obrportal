@@ -14,7 +14,10 @@ from app.services.compliance_registry_attempts import (
 
 
 def _session(registry="frdo", decision=None, *, enabled=True, isolation="read committed"):
-    obligation = SimpleNamespace(id="obligation", enrollment_id="enrollment", registry=registry)
+    obligation = SimpleNamespace(
+        id="obligation", enrollment_id="enrollment", registry=registry,
+        status="approved", accepted_at=None, external_id=None,
+    )
     session = SimpleNamespace(
         execute=AsyncMock(side_effect=(
             [

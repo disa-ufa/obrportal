@@ -685,7 +685,9 @@ def main() -> None:
         "frontend/src/pages/AdminRegistriesPage.jsx",
         [
             'import { MainMintrudRegistriesPage } from "./MainMintrudRegistriesPage";',
-            '<MainMintrudRegistriesPage onFrdo={() => navigate("frdo")} />',
+            '<MainMintrudRegistriesPage active={route.registry === "mintrud"} onFrdo={() => navigate("frdo")} />',
+            '<FrdoRegistryWorkspace active={route.registry === "frdo"} onMintrud={() => navigate("mintrud")} />',
+            '<div hidden={route.view === "batches"}>',
         ],
     )
     require_contains(

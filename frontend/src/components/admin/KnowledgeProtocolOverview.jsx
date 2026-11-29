@@ -17,5 +17,57 @@ export function KnowledgeProtocolOverview({ protocol, canWrite, onStep }) {
       {!canWrite && <p className="mt-2">Доступен просмотр. Для изменения протокола требуется право записи Минтруда.</p>}
       <button type="button" className="mt-3 rounded-lg border border-blue-600 bg-white px-3 py-2 font-semibold text-blue-800" onClick={() => onStep(state.step)}>{canWrite || state.step >= 4 ? state.next : "Просмотреть текущий этап"}</button>
     </div>
+    {state.key === "signed" && (
+      <section
+        aria-label="Продолжение оформления для Минтруда"
+        data-testid="m4r6-mintrud-next-steps"
+        className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-sm"
+      >
+        <h2 className="text-base font-bold">Продолжить оформление в Минтруде</h2>
+        <p className="text-slate-700">
+          Подписание бумажного оригинала подтверждено.
+          Теперь проверьте результат автоматического переноса и готовность записей.
+          Этот маршрут не подтверждает, что дальнейшие действия уже выполнены.
+        </p>
+        <ol className="list-decimal space-y-2 pl-5">
+          <li>
+            Проверить, перенесены ли реквизиты протокола в связанные записи Минтруда.
+            При конфликте или неполном переносе требуется сверка.
+          </li>
+          <li>
+            Проверить рассчитанную применимость и при необходимости
+            отдельно сохранить подтверждённое решение.
+          </li>
+          <li>
+            Проверить готовность, исправить замечания и отдельно
+            утвердить готовые записи.
+          </li>
+          <li>
+            Только после разрешения экспорта подготовить XML ЕИСОТ
+            в разделе госреестров.
+          </li>
+        </ol>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => onStep(5)}
+            className="rounded-xl border border-blue-600 bg-blue-50 px-3 py-2 font-semibold text-blue-800"
+          >
+            Проверить перенос из протокола
+          </button>
+          <a
+            href="/admin/registries"
+            className="rounded-xl border border-slate-300 px-3 py-2 font-semibold text-blue-800"
+          >
+            Открыть госреестры
+          </a>
+        </div>
+        <p className="text-xs text-slate-600">
+          Переходы открывают существующие разделы.
+          Этот блок не подписывает протокол, не сохраняет решения,
+          не утверждает записи и не создаёт XML.
+        </p>
+      </section>
+    )}
   </section>;
 }

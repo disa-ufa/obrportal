@@ -20,12 +20,20 @@ class Rows:
 
 class SyntheticSession:
     def __init__(self, obligation, decision, prior_items):
-        self.scalar_values = [obligation, decision, None, None, None]
+        self.scalar_values = [
+            obligation, decision, None,
+            SimpleNamespace(id="user"), None, None,
+        ]
+        self.scalar_calls = 0
         self.collection_values = [prior_items, []]
         self.prior_items = prior_items
         self.replay_queries = 0
 
     async def scalar(self, statement):
+        self.scalar_calls += 1
+        if self.scalar_calls == 4:
+            assert statement.column_descriptions[0]["entity"] is workflow.User
+            assert set(statement.compile().params.values()) == {"user"}
         return self.scalar_values.pop(0)
 
     async def scalars(self, statement):

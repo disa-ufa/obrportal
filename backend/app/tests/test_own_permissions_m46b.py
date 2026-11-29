@@ -1,6 +1,9 @@
 """Real HTTP/JWT/RBAC; disposable database only."""
 from app.tests.m4_disposable import require_disposable
-require_disposable()
+import os
+UNIFY_MARKER = os.environ.get("UNIFY_OWN_PERMISSIONS_MARKER")
+if UNIFY_MARKER is None:
+    require_disposable()
 import asyncio,os,subprocess,sys,time,uuid
 import httpx,pytest
 from sqlalchemy import select,delete
@@ -12,7 +15,37 @@ from app.core.security import create_access_token
 from app.models.user import User
 from app.models.role import Role,Permission,RolePermission,UserRole
 from app.models.organization import Organization
-BASE='http://127.0.0.1:8026';users={};roles={}
+BASE = 'http://127.0.0.1:8026'
+if UNIFY_MARKER is not None:
+    import pathlib
+    import re
+    import socket
+    from urllib.parse import urlsplit
+    from sqlalchemy import text
+    _url = urlsplit(str(settings.database_url))
+    if not (
+        sys.platform == "linux"
+        and os.geteuid() != 0
+        and re.fullmatch(r"OBRPORTAL_UNIFY_ACCOUNT_SYNTHETIC_ONLY_[0-9a-f]{12}_unify_account_01", UNIFY_MARKER)
+        and _url.scheme == "postgresql+asyncpg"
+        and _url.username == "obrtest" and _url.password
+        and _url.hostname == "127.0.0.1" and _url.port == 5432
+        and _url.path == "/unify_account_01" and not _url.query and not _url.fragment
+        and {name for _, name in socket.if_nameindex()} == {"lo"}
+        and os.statvfs("/qualification").f_flag & os.ST_RDONLY
+        and os.environ.get("TEST_BASE_URL") == "http://127.0.0.1:8000"
+        and settings.document_storage_dir == "/tmp/unify-account-01/private"
+        and pathlib.Path(settings.document_storage_dir).is_dir()
+        and settings.production_exports_enabled is False
+        and settings.local_mintrud_xml_export_enabled is False
+        and settings.mintrud_production_read_enabled is False
+        and settings.local_mintrud_db_marker is None
+        and settings.email_delivery_enabled is False
+        and settings.public_registration_enabled is False
+    ):
+        raise RuntimeError("Unsafe own-permissions qualification environment")
+    BASE = "http://127.0.0.1:8000"
+users={};roles={}
 async def db(fn):
  engine=create_async_engine(settings.database_url,poolclass=NullPool)
  try:
@@ -33,7 +66,30 @@ def server():
     p=await s.scalar(select(Permission).where(Permission.code==code))
     if p is None:p=Permission(code=code,name=code);s.add(p);await s.flush()
     s.add(RolePermission(role_id=r.id,permission_id=p.id))
+ if UNIFY_MARKER is not None:
+  async def verify_identity(s):
+   actual=(await s.execute(text("""
+      SELECT current_database(), current_user,
+             shobj_description(d.oid,'pg_database'),
+             r.rolsuper, r.rolcreatedb, r.rolcreaterole,
+             pg_is_in_recovery()
+      FROM pg_database d CROSS JOIN pg_roles r
+      WHERE d.datname=current_database() AND r.rolname=current_user
+   """))).one()
+   if tuple(actual)!=("unify_account_01","obrtest",UNIFY_MARKER,False,False,False,False):
+    raise RuntimeError("Own permissions database identity mismatch")
+   revisions=(await s.execute(text("SELECT version_num FROM alembic_version"))).scalars().all()
+   if revisions!=["20261126_membership_reopen_guard"]:
+    raise RuntimeError("Own permissions migration mismatch")
+  run(verify_identity)
  run(seed)
+ if UNIFY_MARKER is not None:
+  response=httpx.get(BASE+'/health',trust_env=False)
+  if response.status_code!=200:
+   raise RuntimeError("Shared qualification HTTP server unavailable")
+  print("OWN_PERMISSIONS_SHARED_HTTP=PASS",flush=True)
+  yield
+  return
  log=open('/harness/permissions-api.log','w');proc=subprocess.Popen([sys.executable,'-m','uvicorn','app.main:app','--host','127.0.0.1','--port','8026'],stdout=log,stderr=log)
  try:
   for _ in range(100):

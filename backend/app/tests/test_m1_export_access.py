@@ -26,7 +26,7 @@ def harness(monkeypatch):
             'obrportal_m4p9_workspace_20261111', MARKER, 'obrportal_m4p9_login', True)))),
         commit=AsyncMock(), rollback=AsyncMock())
     async def db(): yield session
-    app = FastAPI(); app.include_router(api.router)
+    app = FastAPI(); app.include_router(api.router); app.include_router(api.export_router)
     app.dependency_overrides[get_db] = db
     app.dependency_overrides[api.export_readonly_db] = db
     app.dependency_overrides[auth.get_current_user] = lambda: NS(id='synthetic')

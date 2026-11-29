@@ -174,9 +174,9 @@ def business_io(monkeypatch):
         "read_registry_submission_batch_artifact",
         "_compensate_failed_registry_batch_export",
     ):
-        mock_call = Mock() if name == "read_registry_submission_batch_artifact" else AsyncMock()
-        monkeypatch.setattr(admin, name, mock_call)
-        stubs[name] = mock_call
+        stub = Mock() if name == "read_registry_submission_batch_artifact" else AsyncMock()
+        monkeypatch.setattr(admin, name, stub)
+        stubs[name] = stub
     return stubs
 
 
@@ -239,8 +239,8 @@ def test_http_refusal_has_no_business_side_effects(
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "registry.batch_export.disabled"
     assert session.execute.await_count == (1 if registry == "mintrud" else 0)
-    for mock_call in business_io.values():
-        mock_call.assert_not_called()
+    for stub in business_io.values():
+        stub.assert_not_called()
     session.scalar.assert_not_awaited()
     session.commit.assert_not_awaited()
 
@@ -309,3 +309,100 @@ async def test_reject_privileged_or_wrong_marker_role(session, identity):
     with pytest.raises(HTTPException) as error:
         await require_mintrud_batch_exports_enabled(session)
     assert_closed(error.value)
+
+# Integration scenarios retained with the asynchronous same-session contract.
+async def test_mintrud_disabled_by_default(session, monkeypatch):
+    monkeypatch.setattr(settings, "local_mintrud_xml_export_enabled", False)
+    with pytest.raises(HTTPException) as error:
+        await require_mintrud_batch_exports_enabled(session)
+    assert_closed(error.value)
+    session.execute.assert_not_awaited()
+
+
+async def test_explicit_local_mintrud_authorization(session):
+    await require_mintrud_batch_exports_enabled(session)
+    session.execute.assert_awaited_once()
+    session.commit.assert_not_awaited()
+
+
+@pytest.mark.parametrize("environment", ["production", "staging", "development", "LOCAL"])
+async def test_local_override_denied_outside_exact_local(session, monkeypatch, environment):
+    monkeypatch.setattr(settings, "environment", environment)
+    with pytest.raises(HTTPException) as error:
+        await require_mintrud_batch_exports_enabled(session)
+    assert_closed(error.value)
+    session.execute.assert_not_awaited()
+
+
+def test_frdo_shared_gate_remains_disabled():
+    with pytest.raises(HTTPException) as error:
+        require_registry_batch_exports_enabled()
+    assert_closed(error.value)
+
+
+async def test_existing_global_authorization_preserved(session, monkeypatch):
+    monkeypatch.setattr(settings, "production_exports_enabled", True)
+    await require_mintrud_batch_exports_enabled(session)
+    require_registry_batch_exports_enabled()
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize("marker", ["invalid", "b82569518ce84b84a0b04cf4dddbd194", MARKER.upper(), "00000000-0000-1000-8000-000000000000"])
+async def test_invalid_marker_denied_before_io(session, monkeypatch, marker):
+    monkeypatch.setattr(settings, "local_mintrud_db_marker", SecretStr(marker))
+    with pytest.raises(HTTPException) as error:
+        await require_mintrud_batch_exports_enabled(session)
+    assert_closed(error.value)
+    session.get_bind.assert_not_called()
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize("url", [URL.replace("postgresql+asyncpg", "postgresql"), URL.replace("obrportal_m4p9_login", "other_user")])
+async def test_wrong_driver_or_login_denied(session, monkeypatch, url):
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.engine import Engine
+    bind = Mock(spec=Engine)
+    bind.url = make_url(url)
+    session.get_bind.return_value = bind
+    with pytest.raises(HTTPException) as error:
+        await require_mintrud_batch_exports_enabled(session)
+    assert_closed(error.value)
+    session.execute.assert_not_awaited()
+
+
+async def test_actual_identity_timeout_denies_without_writes(session, monkeypatch):
+    import asyncio
+    from app.services import registry_release_gate as gate
+    original_timeout = asyncio.timeout
+    limits = []
+    def bounded_timeout(seconds):
+        limits.append(seconds)
+        return original_timeout(0.001)
+    async def slow_identity(*args):
+        await asyncio.sleep(1)
+    monkeypatch.setattr(gate.asyncio, "timeout", bounded_timeout)
+    session.execute.side_effect = slow_identity
+    with pytest.raises(HTTPException) as error:
+        await require_mintrud_batch_exports_enabled(session)
+    assert_closed(error.value)
+    assert limits == [3]
+    session.commit.assert_not_awaited()
+
+
+async def test_identity_select_is_read_only_and_does_not_autoflush(session):
+    from app.services import registry_release_gate as gate
+    active = []
+    class NoAutoflush:
+        def __enter__(self): active.append(True)
+        def __exit__(self, *args): active.pop()
+    session.no_autoflush = NoAutoflush()
+    async def execute(query):
+        assert active == [True]
+        sql = str(query).upper()
+        assert sql.lstrip().startswith("SELECT ")
+        for keyword in ["INSERT INTO", "UPDATE ", "DELETE FROM", "CREATE ", "ALTER "]:
+            assert keyword not in sql
+        return Mock(one_or_none=Mock(return_value=(DATABASE, MARKER, "obrportal_m4p9_login", True)))
+    session.execute.side_effect = execute
+    await gate.require_mintrud_batch_exports_enabled(session)
+    session.commit.assert_not_awaited()

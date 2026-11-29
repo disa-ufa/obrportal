@@ -93,6 +93,7 @@ def start_learner_course(token: str, enrollment_id: str) -> dict:
 
 
 def test_account_activities_aggregate_quiz_and_assignment_state() -> None:
+    require_disposable_learner_database()
     admin_token = login(
         ADMIN_EMAIL,
         ADMIN_PASSWORD,
@@ -343,15 +344,17 @@ def test_account_activities_aggregate_quiz_and_assignment_state() -> None:
             "/api/v1/account/activities",
         )
         assert status == 401
+        assert_protected_training_history(admin_token, learner_token, enrollment_id)
+        assert get_activities(learner_token) == final
 
     finally:
-        if enrollment_id is not None:
-            delete_admin_enrollment(
-                admin_token,
-                enrollment_id,
-            )
+        # Preserve synthetic history until database teardown.
+        pass
 
-        delete_admin_course(
-            admin_token,
-            course_id,
-        )
+
+from test_account_lesson_progress_api import (
+    require_disposable_learner_database,
+    prepare_completion_fixture,
+    assert_completion_fixture_ready,
+    assert_protected_training_history,
+)

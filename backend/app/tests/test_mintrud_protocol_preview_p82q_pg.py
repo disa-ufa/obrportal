@@ -119,6 +119,8 @@ class Lab:
         s=replace(s); p=s['protocol']; p['created_by_user_id']=self.principal
         p['recorded_by_user_id']=self.principal
         s['provider']={'name':'P82Q Synthetic Provider','inn':'0000000000'}
+        provider=service.resolve_mintrud_reporting_organization()
+        assert {'name':provider.name,'inn':provider.inn}==s['provider'], 'Synthetic reporting organization mismatch'
         s['programs']=[deepcopy(self.program)]
         for profile in s['profiles']:profile['snils']='SYN-P82Q-'+uuid4().hex[:16]
         for user in s['users']:user.update(email='synthetic-'+uuid4().hex+'@example.invalid',hashed_password='synthetic-no-login')
@@ -231,7 +233,23 @@ async def test_real_full_composition_queries_and_performance(lab,client,size):
     assert response.json()['participant_count']==size
     response=await lab.checked_get(client,f'{BASE}/{pid}/export-preview')
     payload=response.json();assert payload['counts']['ready_for_approval']==size
-    measured=lab.proof['cases'][-1];assert measured['sql_count']==32,measured
+    measured=lab.proof['cases'][-1]
+    assert measured['sql_count']==35,measured
+    sql_file=EVIDENCE/'sql'/('%03d.sql' % (len(lab.proof['cases'])-1))
+    statements=sql_file.read_text(encoding='utf-8').split('\n;\n')
+    assert len(statements)==35
+    assert hashlib.sha256('\n'.join(statements).encode()).hexdigest()==measured['sql_sha256']
+    prefix=[" ".join(sql.split()).lower().rstrip(";") for sql in statements[:5]]
+    assert prefix==['show transaction_isolation', "select setting::bigint from pg_settings where name = 'lock_timeout'", "select set_config('lock_timeout', $1, true)", 'select pg_advisory_xact_lock_shared($1, $2)', "select set_config('lock_timeout', $1, true)"]
+    assert all(re.match(r'^\s*SELECT\b',sql,re.I) for sql in statements[5:])
+    actual_tables=[
+        tuple(sorted(set(name.lower() for name in re.findall(
+            '\\b(?:FROM|JOIN)\\s+(?:(?:"?public"?)\\.)?"?([a-z_][a-z_0-9]*)"?',sql,re.I
+        ))))
+        for sql in statements[5:]
+    ]
+    assert actual_tables==[('users',), ('permissions', 'role_permissions', 'user_roles'), ('mintrud_knowledge_protocols',), ('mintrud_knowledge_protocol_members',), ('enrollments',), ('courses',), ('users',), ('learner_profiles',), ('registry_obligations',), ('mintrud_registry_contexts',), ('registry_applicability',), ('document_records',), ('course_mintrud_learn_programs', 'mintrud_learn_programs'), ('registry_submission_attempts',), ('registry_submission_batch_items',), ('registry_submission_batches',), ('mintrud_knowledge_protocols',), ('mintrud_knowledge_protocol_members',), ('enrollments',), ('courses',), ('users',), ('learner_profiles',), ('registry_obligations',), ('mintrud_registry_contexts',), ('registry_applicability',), ('document_records',), ('course_mintrud_learn_programs', 'mintrud_learn_programs'), ('registry_submission_attempts',), ('registry_submission_batch_items',), ('registry_submission_batches',)]
+    measured['sql_structure_verified']=True
     lab.proof['measurements'].append({'participants':size,**measured})
     again=await lab.checked_get(client,f'{BASE}/{pid}/export-preview')
     assert again.json()['input_revision']==payload['input_revision']
@@ -246,6 +264,8 @@ async def test_real_categories_and_damaged_links(lab,client,kind,category,status
     s=await lab.protocol(3,kind);pid=s['protocol']['id']
     details=await lab.checked_get(client,f'{BASE}/{pid}/participants');assert details.json()['participant_count']==3
     response=await lab.checked_get(client,f'{BASE}/{pid}/export-preview',status=status)
+    if kind=='bad_sha':
+        assert response.json()['detail']=='Recorded protocol snapshot mismatch; reconciliation denied'
     if category:
         target=next(row for row in response.json()['members'] if row['member_id']==s['members'][0]['id'])
         assert target['category']==category,target
@@ -288,6 +308,15 @@ async def test_catalog_total_beyond_100_and_literal_search(lab,client):
 async def test_real_concurrent_writer_between_reads(lab,client,monkeypatch,change):
     s=await lab.protocol(3,'approved' if change in ('approval','batch_item') else 'ready');pid=s['protocol']['id']
     destination=await lab.protocol(0,'draft') if change=='composition' else None
+    baseline=await lab.checked_get(client,f'{BASE}/{pid}/export-preview')
+    baseline_payload=baseline.json()
+    assert baseline_payload['recorded_snapshot_verified'] is True
+    assert baseline_payload['participant_count']==3
+    approved_count=1 if change in ('approval','batch_item') else 0
+    assert baseline_payload['counts']['approved_current']==approved_count
+    assert baseline_payload['counts']['ready_for_approval']==3-approved_count
+    assert sum(baseline_payload['counts'].values())==3
+    before_writer=await lab.checksum()
     original=service.load_protocol_inputs;fired=False;expected_after_writer=None
     async def interleave(session,protocol_id):
         nonlocal fired,expected_after_writer
@@ -307,11 +336,13 @@ async def test_real_concurrent_writer_between_reads(lab,client,monkeypatch,chang
             (EVIDENCE/f'concurrency-{change}-after-writer.json').write_text(json.dumps(expected_after_writer,indent=2),encoding='utf-8')
         return snapshot
     monkeypatch.setattr(service,'load_protocol_inputs',interleave)
-    await lab.checked_get(client,f'{BASE}/{pid}/export-preview',status=409,unchanged=False)
+    response=await lab.checked_get(client,f'{BASE}/{pid}/export-preview',status=409,unchanged=False)
+    assert response.json()['detail']=='\u0414\u0430\u043d\u043d\u044b\u0435 \u0438\u0437\u043c\u0435\u043d\u0438\u043b\u0438\u0441\u044c \u0432\u043e \u0432\u0440\u0435\u043c\u044f \u0447\u0442\u0435\u043d\u0438\u044f. \u041f\u043e\u0432\u0442\u043e\u0440\u0438\u0442\u0435 \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0443 \u043f\u043e\u043b\u043d\u043e\u0433\u043e \u043f\u0440\u043e\u0442\u043e\u043a\u043e\u043b\u0430.'
     after_get=await lab.checksum()
     (EVIDENCE/f'concurrency-{change}-after-get.json').write_text(json.dumps(after_get,indent=2),encoding='utf-8')
     assert fired and after_get==expected_after_writer
-    lab.proof['concurrency'].append({'change':change,'http_status':409,'only_fixture_writer_changed_rows':True,'get_sql_select_only':True});lab.save()
+    assert expected_after_writer!=before_writer
+    lab.proof['concurrency'].append({'change':change,'http_status':409,'only_fixture_writer_changed_rows':True,'get_sql_select_only':True,'baseline_http_status':200,'baseline_categories_verified':True,'writer_changed_rows':True,'exact_conflict_reason_verified':True});lab.save()
 
 
 async def test_late_response_has_own_protocol(lab,client,monkeypatch):

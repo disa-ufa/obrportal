@@ -1,4 +1,6 @@
 import { KnowledgeProtocolOverview } from "./KnowledgeProtocolOverview";
+import { protocolPresentation } from "../../utils/knowledgeProtocolPresentation";
+import { MintrudWorkflowStatusCard } from "./MintrudWorkflowStatusCard";
 import { MintrudParticipantCards } from "./MintrudParticipantCards";
 import { MintrudSignaturePanel } from "./MintrudSignaturePanel";
 import { useMintrudPermissions } from "../../hooks/useMintrudPermissions";
@@ -499,17 +501,18 @@ function ProtocolDraftsForSession({ courseId, organizationId, groupId, focusProt
               {mode === "legacy" && drafts.length === 0 ? <p className="text-xs text-slate-600">Проектов пока нет.</p> : displayedDrafts.map(d => (
                 <div id={`mintrud-linked-protocol-${d.id}`} key={d.id} className="scroll-mt-36 rounded-xl border border-slate-200 p-3 text-sm">
                   {mode === "detail" && <KnowledgeProtocolOverview protocol={d} canWrite={canWrite} onStep={step => openStep(d, step)} />}
+                  {mode === "detail" && <MintrudWorkflowStatusCard key={`${d.id}:${d.updated_at || ""}:${d.is_signed === true}`} protocol={d} onOpenSync={() => openStep(d, 5)} onOpenSigning={() => openStep(d, 4)} onOpenDraft={() => openStep(d, protocolPresentation(d).step)} onRefreshProtocol={reload} />}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     {mode === "legacy" && <span>№ {d.protocol_number} от {d.protocol_date} · {d.participant_count} участников · статус: {d.is_signed ? "бумажный оригинал подписан" : d.status === "recorded" ? "результаты зафиксированы" : "проект (не подписан)"}</span>}
                     <div className="flex flex-wrap items-center gap-2">
-                      <button type="button" className={ctl} disabled={checkingId === d.id || d.status !== "draft"} onClick={() => checkSavedDraft(d.id)}>
+                      {(mode !== "detail" || d.status === "draft") && <button type="button" className={ctl} disabled={checkingId === d.id || d.status !== "draft"} onClick={() => checkSavedDraft(d.id)}>
                         {checkingId === d.id ? "Проверка…" : "Проверить готовность"}
-                      </button>
-                      <button type="button" className={ctl} disabled={reconcilingId === d.id} onClick={() => checkRegistryComparison(d.id)} title="Только чтение: данные протокола, ручные реквизиты, история утверждений, попыток и партий Минтруда">
+                      </button>}
+                      {mode !== "detail" && <button type="button" className={ctl} disabled={reconcilingId === d.id} onClick={() => checkRegistryComparison(d.id)} title="Только чтение: данные протокола, ручные реквизиты, история утверждений, попыток и партий Минтруда">
                         {reconcilingId === d.id ? "Сверка…" : "Сверить с Минтрудом"}
-                      </button>
+                      </button>}
                       <button type="button" className={ctl} disabled={!["draft", "recorded"].includes(d.status)} onClick={() => printSavedDraft(d.id)} title="Печатная форма сохранённого проекта; не является подписанным протоколом">{d.status === "draft" ? "Печать проекта" : "Печать протокола"}</button>
-                      {canWrite && <button type="button" className={ctl} disabled={d.status !== "draft"} onClick={() => editingId === d.id ? (setEditingId(""), setEdit(null)) : beginEdit(d)}>
+                      {canWrite && (mode !== "detail" || d.status === "draft") && <button type="button" className={ctl} disabled={d.status !== "draft"} onClick={() => editingId === d.id ? (setEditingId(""), setEdit(null)) : beginEdit(d)}>
                         {editingId === d.id ? "Закрыть редактор" : "Редактировать проект"}
                       </button>}
                     </div>

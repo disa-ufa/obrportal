@@ -12,6 +12,11 @@ function lazyNamed(loader, exportName) {
   );
 }
 
+const DistantTeacherModule = lazyNamed(
+  () => import("../pages/DistantTeacherModule"),
+  "DistantTeacherModule"
+);
+
 const AccountPage = lazyNamed(() => import("../pages/AccountPage"), "AccountPage");
 const LearnerCoursePage = lazyNamed(
   () => import("../pages/LearnerCoursePage"),
@@ -91,7 +96,7 @@ export function PublicRoutes({
     ) : isMinistryAdmin ? (
       <Navigate to="/ministry" replace />
     ) : (
-      <LearnerCoursePage />
+      <LearnerCoursePage accountUser={user} />
     )
   ) : (
     <Navigate to="/login" replace />
@@ -303,6 +308,16 @@ export function PublicRoutes({
             ) : (
               <Navigate to="/login" replace />
             )
+          }
+        />
+        <Route
+          path="/distant-teacher/*"
+          element={
+            <DistantTeacherModule
+              user={user}
+              isAdmin={isAdmin}
+              initializingAuth={initializingAuth}
+            />
           }
         />
         <Route path="*" element={<NotFoundPage onPageChange={handleNavigatePublicPage} />} />

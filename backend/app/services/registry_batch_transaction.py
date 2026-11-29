@@ -21,6 +21,28 @@ async def get_registry_batch_db():
             if session.in_transaction():
                 await session.rollback()
 
+def require_registry_batch_permission(permission_code: str):
+    """Authorize in the same exclusive request session as the operation."""
+
+    async def dependency(
+        token=Depends(oauth2_scheme),
+        session=Depends(get_registry_batch_db),
+    ):
+        user = await get_current_user(token=token, session=session)
+
+        permissions = await get_user_permission_codes(user, session)
+
+        if permission_code not in permissions:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Permission required: {permission_code}",
+            )
+
+        return user
+
+    return dependency
+
+
 def require_registry_batch_user(registry):
     async def dependency(token=Depends(oauth2_scheme), session=Depends(get_registry_batch_db)):
         user = await get_current_user(token=token, session=session)

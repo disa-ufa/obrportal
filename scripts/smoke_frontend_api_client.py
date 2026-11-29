@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -377,6 +378,10 @@ def main() -> None:
     require_occurs(relative_path, "method: \"DELETE\"", 10)
     require_occurs(relative_path, "body: JSON.stringify(payload)", 15)
 
+    subprocess.run(
+        ["node", "--test", str(ROOT / "scripts/test_frontend_api_response.mjs")],
+        cwd=ROOT, check=True,
+    )
     print("Frontend API client behavior smoke passed")
 
 

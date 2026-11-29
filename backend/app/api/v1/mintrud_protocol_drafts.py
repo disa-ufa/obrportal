@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 from hashlib import sha256
 import json
 import logging
@@ -976,6 +977,7 @@ async def _recording_report(session: AsyncSession, protocol: MintrudKnowledgePro
         .where(MintrudKnowledgeProtocolMember.protocol_id == protocol.id)
         .order_by(MintrudKnowledgeProtocolMember.enrollment_id)
     )).all()
+    today_ufa = datetime.now(ZoneInfo("Asia/Yekaterinburg")).date()
     issues = []
     def add(code: str, message: str) -> None:
         issues.append({"code": code, "message": message})
@@ -988,7 +990,7 @@ async def _recording_report(session: AsyncSession, protocol: MintrudKnowledgePro
         add("protocol_number", "Укажите номер протокола.")
     if not isinstance(protocol.protocol_date, date):
         add("protocol_date", "Укажите дату протокола.")
-    elif protocol.protocol_date > date.today():
+    elif protocol.protocol_date > today_ufa:
         add("protocol_future", "Дата протокола не может быть в будущем.")
     if not filled(settings.document_org_name):
         add("training_provider", "Укажите обучающую организацию.")
@@ -1066,7 +1068,7 @@ async def _recording_report(session: AsyncSession, protocol: MintrudKnowledgePro
         else:
             if protocol.protocol_date and row.knowledge_check_date > protocol.protocol_date:
                 add("later_than_protocol:" + enrollment_id, f"{label}: дата проверки позже даты протокола.")
-            if row.knowledge_check_date > date.today():
+            if row.knowledge_check_date > today_ufa:
                 add("future_check:" + enrollment_id, f"{label}: дата проверки в будущем.")
             if row.completed_at and row.knowledge_check_date < row.completed_at.date():
                 add("check_before_completion:" + enrollment_id, f"{label}: проверка раньше завершения обучения.")

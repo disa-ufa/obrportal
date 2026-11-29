@@ -2,7 +2,7 @@
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, datetime, timezone
 import os
 from pathlib import Path
 import secrets
@@ -50,7 +50,11 @@ def db(query, parameters=None, *, ddl=False):
 class Stand:
     def __init__(self):
         self.client = httpx.Client(base_url="http://127.0.0.1:8000", timeout=30, trust_env=False)
-        self.log = Path("/evidence/b01-uvicorn.log").open("w")
+        self.log = (
+            Path(os.environ["AUTO_CONFIRM_EVIDENCE_DIR"])
+            / "b01-uvicorn.log"
+        ).open("w", encoding="utf-8")
+        self.profile_index = 10
         self.process = None
 
     def start(self):
@@ -113,7 +117,99 @@ class Stand:
         enrollment = self.request("POST", "/admin/enrollments", self.admin, want=201,
             json=dict(user_id=user, course_id=course, status="assigned"))["id"]
         self.request("POST", f"/account/courses/{enrollment}/start", token)
-        self.request("POST", f"/account/courses/{enrollment}/lessons/{lesson}/complete", token)
+
+        readiness_path = f"/account/courses/{enrollment}/completion-readiness"
+        completion_path = f"/account/courses/{enrollment}/complete"
+
+        initial = self.request("GET", readiness_path, token)
+        assert initial["is_ready"] is False
+
+        self.profile_index += 1
+        assert self.profile_index < 100
+        self.fill_profile(user, self.profile_index)
+
+        if program == "mintrud":
+            self.request(
+                "PATCH",
+                f"/admin/enrollments/{enrollment}/employment-reporting-scenario",
+                self.admin,
+                json={"reporting_scenario": "external_training_provider"},
+            )
+            self.request(
+                "PATCH",
+                f"/account/courses/{enrollment}/employment",
+                token,
+                json={
+                    "profession_or_position": "Synthetic operator",
+                    "employer_name": "Synthetic employer",
+                    "employer_inn": "1234567894",
+                },
+            )
+
+        ready = self.request("GET", readiness_path, token)
+
+        if program == "review":
+            assert ready["status"] == "policy_unresolved"
+            assert ready["policy_unresolved"] is True
+        else:
+            assert ready["status"] == "ready" and ready["is_ready"] is True
+
+        result = self.request(
+            "POST",
+            f"/account/courses/{enrollment}/lessons/{lesson}/complete",
+            token,
+        )
+
+        if program == "review":
+
+            assert result["status"] != "completed"
+            assert result["required_lessons_completed"] == 1
+            assert result["completion_readiness"]["policy_unresolved"] is True
+
+            denied = self.request(
+                "POST", completion_path, token, want=409
+            )
+
+            assert denied["detail"]["code"] == "completion.profile_incomplete"
+            assert denied["detail"]["reason"] == "policy_unresolved"
+
+            assert not db(
+                "SELECT id FROM document_records WHERE enrollment_id=:eid",
+                {"eid": enrollment},
+            )
+            assert not db(
+                "SELECT id FROM registry_obligations WHERE enrollment_id=:eid",
+                {"eid": enrollment},
+            )
+
+            # Complete legally under explicit resolved requirements.
+            # Then change the synthetic course policy to reproduce
+            # a historical obligation requiring review.
+
+            self.request(
+                "PATCH", f"/admin/courses/{course}", self.admin,
+                json={
+                    "mintrud_requirement_mode": "not_required",
+                    "frdo_requirement_mode": "not_required",
+                },
+            )
+
+            assert self.request(
+                "GET", readiness_path, token
+            )["is_ready"] is True
+
+            assert self.request(
+                "POST", completion_path, token
+            )["status"] == "completed"
+
+            self.request(
+                "PATCH", f"/admin/courses/{course}", self.admin,
+                json={
+                    "mintrud_requirement_mode": "auto",
+                    "frdo_requirement_mode": "auto",
+                },
+            )
+
         detail = self.request("GET", f"/account/courses/{enrollment}", token)
         assert detail["status"] == "completed" and detail["required_lessons_completed"] == 1
         obligations = {}
@@ -123,15 +219,17 @@ class Stand:
             obligations[registry] = row
         return {"course": course, "user": user, "enrollment": enrollment, "obligations": obligations}
 
-    def fill(self, target, registry, snils_index):
+    def fill_profile(self, user, snils_index):
         base = f"9900001{snils_index:02}"
         checksum = sum(int(n) * (9 - i) for i, n in enumerate(base)) % 101
-        self.request("PATCH", f"/admin/users/{target['user']}/learner-profile", self.admin, json=dict(
+        self.request("PATCH", f"/admin/users/{user}/learner-profile", self.admin, json=dict(
             last_name="Тестовый", first_name="Обучающийся", middle_name="Синтетический", birth_date="1990-01-02",
             sex="male", citizenship_country_code="643", snils=base + f"{0 if checksum == 100 else checksum:02}"))
+
+    def fill(self, target, registry, snils_index):
         if registry == "mintrud":
             context = dict(reporting_scenario="external_training_provider", profession_or_position="Synthetic operator",
-                employer_name="Synthetic employer", employer_inn="0274000000", knowledge_check_result="satisfactory",
+                employer_name="Synthetic employer", employer_inn="1234567894", knowledge_check_result="satisfactory",
                 knowledge_check_date=str(date.today()), protocol_number=f"B01-SYNTHETIC-{snils_index}")
         else:
             doc = target["obligations"][registry]["document_id"]
@@ -370,13 +468,107 @@ def test_deferred_commit_error_rolls_back_decision_event_and_audit(stand):
     assert stand.confirm(reg, course, view)["saved"] is True
 
 
+
+def create_synthetic_historical_mintrud_approval(stand, course):
+
+    from app.api.v1 import admin
+
+    async def create():
+        try:
+            async with AsyncSessionLocal.begin() as session:
+
+                oid = course["obligations"]["mintrud"]["id"]
+
+                obligation = await session.get(RegistryObligation, oid)
+
+                assert obligation is not None
+                assert obligation.registry == "mintrud"
+                assert obligation.approval_event_id is None
+
+                existing = await session.scalar(
+                    select(RegistryApplicabilityRecord).where(
+                        RegistryApplicabilityRecord.enrollment_id
+                            == obligation.enrollment_id,
+                        RegistryApplicabilityRecord.registry == "mintrud",
+                    )
+                )
+
+                assert existing is None
+
+                enrollment = await session.get(
+                    admin.Enrollment, obligation.enrollment_id
+                )
+
+                assert enrollment.status == "completed"
+
+                course_row, learner, profile, organization = (
+                    await admin.load_completion_document_context(
+                        enrollment, session
+                    )
+                )
+
+                context = await session.scalar(
+                    select(admin.MintrudRegistryContext).where(
+                        admin.MintrudRegistryContext.obligation_id == oid
+                    )
+                )
+
+                programs = await admin.load_course_mintrud_learn_programs(
+                    session, course_id=str(course_row.id), active_only=True
+                )
+
+                provider = admin.resolve_mintrud_reporting_organization()
+
+                readiness = admin.evaluate_registry_readiness(
+                    registry="mintrud",
+                    enrollment=enrollment,
+                    course=course_row,
+                    learner=learner,
+                    learner_profile=profile,
+                    organization=organization,
+                    mintrud_context=context,
+                    mintrud_learn_programs=programs,
+                    mintrud_reporting_organization=provider,
+                )
+
+                assert readiness.is_ready
+
+                snapshot = admin.build_registry_approval_snapshot(
+                    registry="mintrud",
+                    enrollment=enrollment,
+                    course=course_row,
+                    learner_profile=profile,
+                    mintrud_context=context,
+                    mintrud_learn_programs=programs,
+                    mintrud_reporting_organization=provider,
+                )
+
+                admin.apply_registry_approval(
+                    obligation,
+                    current_snapshot=snapshot,
+                    approved_by_user_id=stand.operator_ids["mintrud"],
+                    approved_at=datetime.now(timezone.utc),
+                )
+
+                await session.flush()
+                assert obligation.approval_event_id
+
+        finally:
+            await engine.dispose()
+
+    asyncio.run(create())
+
+
 @pytest.mark.parametrize("registry,index", [("mintrud", 3), ("frdo", 4)])
 def test_historical_approval_without_applicability_remains_protected(stand, registry, index):
     course = stand.provision(registry + "-protected", registry)
     stand.fill(course, registry, index)
     target = stand.target(registry, course)
     assert stand.request("POST", target + "/validate", stand.operators[registry])["is_ready"] is True
-    stand.request("POST", target + "/approve", stand.operators[registry])
+    if registry == "mintrud":
+        create_synthetic_historical_mintrud_approval(stand, course)
+    else:
+        stand.request("POST", target + "/approve", stand.operators[registry])
     review = stand.inspect(registry, course)
     assert review["decision_state"] == "missing" and review["protected_history"] is True
     assert review["can_confirm"] is False and review["calculated_decision"] == "required"
@@ -386,3 +578,66 @@ def test_historical_approval_without_applicability_remains_protected(stand, regi
     assert response["detail"]["code"] == "registry.applicability_protected_history"
     assert evidence(course, registry) == before
     p0_rejects(course, registry, "registry.applicability_missing")
+
+
+def test_fresh_mintrud_approval_persists_applicability_atomically(stand):
+
+    registry = "mintrud"
+    course = stand.provision("fresh-approval", registry)
+    stand.fill(course, registry, 5)
+
+    target = stand.target(registry, course)
+
+    assert stand.request(
+        "POST", target + "/validate", stand.operators[registry]
+    )["is_ready"] is True
+
+    before = evidence(course, registry)
+
+    assert before["decision"] is None
+    assert before["events"] == before["audits"] == 0
+    assert before["approval_event_id"] is None
+
+    calculated = stand.inspect(registry, course)
+
+    assert calculated["calculated_decision"] == "required"
+    assert calculated["can_confirm"] is True
+
+    approved = stand.request(
+        "POST", target + "/approve", stand.operators[registry]
+    )
+
+    assert approved["status"] == "approved"
+
+    after = evidence(course, registry)
+
+    assert after["status"] == "approved"
+    assert after["approval_event_id"]
+    assert after["decision"] == "required"
+    assert after["source"] == "auto"
+    assert after["decision_version"] == 1
+    assert after["events"] == after["audits"] == 1
+    assert after["actor"] == stand.operator_ids[registry]
+    assert after["input_fingerprint"] == calculated["input_fingerprint"]
+
+    (audit,) = db(
+        """
+        SELECT payload FROM audit_events
+        WHERE entity_id=:oid
+        AND action='admin.mintrud_applicability_confirmed'
+        """,
+        {"oid": course["obligations"][registry]["id"]},
+    )
+
+    assert audit["payload"]["approval_transaction"] is True
+
+    persisted = stand.inspect(registry, course)
+
+    assert persisted["decision_state"] == "current"
+    assert persisted["protected_history"] is True
+    assert persisted["can_confirm"] is False
+
+    refused = stand.confirm(registry, course, persisted, want=409)
+
+    assert refused["detail"]["code"] == "registry.applicability_protected_history"
+    assert evidence(course, registry) == after

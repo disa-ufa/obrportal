@@ -9,17 +9,43 @@ class Connection:
  def __init__(self,level='read committed',dialect='postgresql'):
   self.dialect=SimpleNamespace(name=dialect);self.level=level;self.calls=[]
  def execute(self,sql,params=None):
-  self.calls.append((str(sql),params));return SimpleNamespace(scalar_one=lambda:self.level)
+  query = str(sql)
+  self.calls.append((query, params))
+  if query == 'SHOW transaction_isolation':
+   return SimpleNamespace(scalar_one=lambda:self.level)
+  if query == "SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout'":
+   value = getattr(self, 'timeout_ms', 0)
+   return SimpleNamespace(scalar_one=lambda:value)
+  if query == "SELECT set_config('lock_timeout', :value, true)":
+   self.timeout_ms = int(params['value'][:-2])
+   return SimpleNamespace(scalar_one=lambda:params['value'])
+  if query in {
+   'SELECT pg_advisory_xact_lock(:namespace, :resource)',
+   'SELECT pg_advisory_xact_lock_shared(:namespace, :resource)'
+  }:
+   assert params == {'namespace':0x4F425250,'resource':0x504F4C31}
+   assert self.timeout_ms == 5000
+   return SimpleNamespace(scalar_one=lambda:None)
+  raise AssertionError("Unexpected SQL: " + query)
 
 @pytest.mark.parametrize('mode',['shared','exclusive'])
 def test_first_sql_and_next_autobegin(mode):
  s=SimpleNamespace(info={MODE_KEY:mode});t=SimpleNamespace(nested=False);c=Connection()
  coordinate_transaction(s,t,c)
  assert c.calls[0][0]=='SHOW transaction_isolation'
- assert ('lock_shared' in c.calls[1][0]) == (mode=='shared')
+ assert c.calls[1][0] == "SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout'"
+ assert c.calls[2] == ("SELECT set_config('lock_timeout', :value, true)", {'value':'5000ms'})
+ expected = 'pg_advisory_xact_lock_shared' if mode == 'shared' else 'pg_advisory_xact_lock'
+ assert c.calls[3][0] == f'SELECT {expected}(:namespace, :resource)'
+ assert c.calls[4] == ("SELECT set_config('lock_timeout', :value, true)", {'value':'0ms'})
+ assert len(c.calls) == 5
+ assert c.timeout_ms == 0
  assert MODE_KEY not in s.info
  c.calls=[];coordinate_transaction(s,t,c)
- assert 'lock_shared' in c.calls[1][0]  # no inherited exclusive mode after COMMIT
+ assert c.calls[3][0] == 'SELECT pg_advisory_xact_lock_shared(:namespace, :resource)'
+ assert c.calls[4][1] == {'value':'0ms'}
+ assert len(c.calls) == 5
+ assert c.timeout_ms == 0
 
 def test_nested_savepoint_keeps_outer_fence():
  c=Connection();coordinate_transaction(SimpleNamespace(info={}),SimpleNamespace(nested=True),c);assert not c.calls
@@ -115,10 +141,10 @@ def test_all_application_session_construction_is_accounted_for():
     assert AsyncSessionLocal.kw['sync_session_class'] is RegistryCoordinatedSession
     root=Path(__file__).parents[1]
     allowed={
-        'create_async_engine': {'db/session.py','mintrud_catalog_cli.py',
+        'create_async_engine': {'db/session.py','db/mintrud_reader.py','mintrud_catalog_cli.py',
             'registry_applicability_inventory_cli.py','registry_applicability_reconciliation_cli.py'},
         'async_sessionmaker': {'db/session.py'},
-        'AsyncSession': {'mintrud_catalog_cli.py', 'api/v1/mintrud_local_workflow.py'},
+        'AsyncSession': {'mintrud_catalog_cli.py', 'api/v1/mintrud_local_workflow.py', 'db/mintrud_reader.py'},
         'create_engine': set(), 'sessionmaker': set(), 'Session': set(),
     }
     for path in root.rglob('*.py'):
@@ -130,3 +156,74 @@ def test_all_application_session_construction_is_accounted_for():
             name=ast.unparse(node.func).split('.')[-1]
             if name in allowed:
                 assert relative.as_posix() in allowed[name], (relative,name)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("workspace_valid", [True, False])
+async def test_dedicated_mintrud_reader_is_fail_closed(
+    monkeypatch, workspace_valid
+):
+    from app.db import mintrud_reader as reader
+    from fastapi import HTTPException
+
+    events = []
+    bind = object()
+
+    class ReadOnlySession:
+        async def __aenter__(self):
+            events.append("enter")
+            return self
+
+        async def __aexit__(self, *args):
+            events.append("exit")
+
+        async def execute(self, statement):
+            assert str(statement) == (
+                "SET TRANSACTION ISOLATION LEVEL "
+                "REPEATABLE READ READ ONLY"
+            )
+            events.append("read_only")
+
+        async def rollback(self):
+            events.append("rollback")
+
+    def session_factory(actual_bind, **kwargs):
+        assert actual_bind is bind
+        assert kwargs == {
+            "autoflush": False, "expire_on_commit": False
+        }
+        return ReadOnlySession()
+
+    async def verify_workspace(session):
+        assert isinstance(session, ReadOnlySession)
+        events.append("verify_workspace")
+        if not workspace_valid:
+            raise reader.unavailable()
+
+    monkeypatch.setattr(reader.settings, "environment", "production")
+    monkeypatch.setattr(reader, "reader_engine", lambda: bind)
+    monkeypatch.setattr(reader, "AsyncSession", session_factory)
+    monkeypatch.setattr(
+        reader, "require_mintrud_read_workspace", verify_workspace
+    )
+
+    stream = reader.mintrud_readonly_session()
+
+    try:
+        if workspace_valid:
+            session = await anext(stream)
+            assert isinstance(session, ReadOnlySession)
+            assert events == ["enter", "read_only", "verify_workspace"]
+        else:
+            with pytest.raises(HTTPException) as exc:
+                await anext(stream)
+            assert exc.value.status_code == 409
+            assert exc.value.detail["code"] == (
+                "mintrud.reader_connection_unverified"
+            )
+    finally:
+        await stream.aclose()
+
+    assert events == [
+        "enter", "read_only", "verify_workspace", "rollback", "exit"
+    ]
