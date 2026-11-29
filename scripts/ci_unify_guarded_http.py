@@ -208,7 +208,13 @@ def guarded_http_groups(image: str) -> None:
                 app_exec('python','-B','-m','app.db.'+module)
             if db=='regression_test':app_exec('python','-B','-m','app.db.seed_demo_organization')
             # Only the HTTP server enables registration for the RBAC profile; tests retain false.
-            docker('exec','-d','-e','PUBLIC_REGISTRATION_ENABLED='+('true' if db=='regression_test' else 'false'),app,'sh','-c','exec python -B -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log > /tmp/ci-api.log 2>&1')
+            if file in RECOVERY_GROUP:
+                assert db == 'unify_account_01'
+                verify(pg,'none')
+                verify(app,mode)
+                app_exec('python','-B','-c',PROBE)
+                print('RECOVERY_SERVER_ISOLATION=PASS',flush=True)
+            docker('exec','-d','-e','PUBLIC_REGISTRATION_ENABLED='+('true' if db=='regression_test' else 'false'),'-e','PRODUCTION_EXPORTS_ENABLED='+('true' if file in RECOVERY_GROUP else 'false'),app,'sh','-c','exec python -B -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log > /tmp/ci-api.log 2>&1')
             wait(['exec',app,'curl','-fsS','--max-time','3','http://127.0.0.1:8000/health'])
             print('GUARDED_GROUP='+file+'|'+str(len(names)),flush=True)
             app_exec('python','-B','-c',PYTEST,*['app/tests/'+file+'::'+n for n in names],timeout=900)
