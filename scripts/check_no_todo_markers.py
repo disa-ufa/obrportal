@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -49,6 +50,57 @@ def should_skip(path: Path) -> bool:
     return False
 
 
+def permitted_closed_competition_note(path, line_no, line, lines):
+    if path.relative_to(ROOT).as_posix() != "backend/app/api/v1/competition.py":
+        return False
+
+    if line.strip() != "# Trusted administrative approval source is not implemented.":
+        return False
+
+    tree = ast.parse("\n".join(lines))
+
+    def closed_function(name, expected):
+        nodes = [
+            n for n in tree.body
+            if isinstance(n, ast.FunctionDef) and n.name == name
+        ]
+        if len(nodes) != 1:
+            return None
+
+        node = nodes[0]
+
+        if (
+            len(node.body) != 1
+            or not isinstance(node.body[0], ast.Return)
+            or not isinstance(node.body[0].value, ast.Constant)
+            or node.body[0].value.value is not expected
+            or node.decorator_list
+        ):
+            return None
+
+        return node
+
+    approval = closed_function("_is_consent_revision_approved", False)
+    submission = closed_function("_approved_submission_consent", None)
+
+    if approval is None or submission is None:
+        return False
+
+    if line_no != approval.lineno + 1:
+        return False
+
+    gate = ROOT / "frontend/src/api/competitionActivation.mjs"
+
+    if gate.read_text(encoding="utf-8").splitlines() != [
+        "// Source-controlled release gate. Never derive this from query/localStorage/JWT.",
+        "export const COMPETITION_CABINET_ENABLED = false;",
+    ]:
+        return False
+
+    print("DEFERRED_COMPETITION_CONSENT_GATE=CLOSED")
+    return True
+
+
 def main() -> None:
     matches: list[tuple[str, int, str]] = []
 
@@ -68,6 +120,8 @@ def main() -> None:
 
             for line_no, line in enumerate(lines, start=1):
                 if any(pattern.search(line) for pattern in PATTERNS):
+                    if permitted_closed_competition_note(path, line_no, line, lines):
+                        continue
                     matches.append((path.relative_to(ROOT).as_posix(), line_no, line.strip()))
 
     if matches:

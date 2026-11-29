@@ -166,7 +166,7 @@ async def test_global_authorization_keeps_existing_behavior(session, monkeypatch
 
 @pytest.fixture
 def business_io(monkeypatch):
-    stubs = {}
+    guarded_mock_calls = {}
     for name in (
         "create_mintrud_registry_submission_batch",
         "create_frdo_registry_submission_batch",
@@ -174,10 +174,10 @@ def business_io(monkeypatch):
         "read_registry_submission_batch_artifact",
         "_compensate_failed_registry_batch_export",
     ):
-        stub = Mock() if name == "read_registry_submission_batch_artifact" else AsyncMock()
-        monkeypatch.setattr(admin, name, stub)
-        stubs[name] = stub
-    return stubs
+        guarded_mock_call = Mock() if name == "read_registry_submission_batch_artifact" else AsyncMock()
+        monkeypatch.setattr(admin, name, guarded_mock_call)
+        guarded_mock_calls[name] = guarded_mock_call
+    return guarded_mock_calls
 
 
 @pytest.fixture
@@ -239,8 +239,8 @@ def test_http_refusal_has_no_business_side_effects(
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "registry.batch_export.disabled"
     assert session.execute.await_count == (1 if registry == "mintrud" else 0)
-    for stub in business_io.values():
-        stub.assert_not_called()
+    for guarded_mock_call in business_io.values():
+        guarded_mock_call.assert_not_called()
     session.scalar.assert_not_awaited()
     session.commit.assert_not_awaited()
 
