@@ -77,8 +77,8 @@ class Observer:
  def pytest_collection_finish(self,session):
   collected=[i.nodeid for i in session.items]
   if len(collected)!=len(nodes) or set(collected)!=expected:pytest.exit('GUARDED_COLLECTION_MISMATCH',returncode=2)
- def pytest_runtest_logreport(self,r):
-  self.reports.setdefault(r.nodeid,[]).append((r.when,r.outcome,hasattr(r,'wasxfail')))
+ def pytest_runtest_logreport(self,report):
+  self.reports.setdefault(report.nodeid,[]).append((report.when,report.outcome,hasattr(report,'wasxfail')))
 o=Observer()
 code=pytest.main(['-q','--tb=short','-p','no:cacheprovider','-p','pytest_asyncio.plugin','--noconftest',*nodes],plugins=[o])
 if code or set(o.reports)!=expected or any(v!=[('setup','passed',False),('call','passed',False),('teardown','passed',False)] for v in o.reports.values()):raise SystemExit(1)
