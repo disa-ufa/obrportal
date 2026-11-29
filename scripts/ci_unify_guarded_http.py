@@ -53,6 +53,14 @@ GROUPS = {
 }
 GUARDED_NODES = tuple(f'{file}::{name}' for file, (_, names) in GROUPS.items() for name in names)
 
+RECOVERY_FILE = 'test_mintrud_recovery_flow_api.py'
+RECOVERY_TEST = 'test_legacy_reapproval_batch_download_repeat_history_and_no_external_transition'
+RECOVERY_NODE = RECOVERY_FILE + '::' + RECOVERY_TEST
+RECOVERY_GROUP = {
+    RECOVERY_FILE: ('unify_account_01', (RECOVERY_TEST,))
+}
+
+
 PROBE = '''import os, asyncio, asyncpg
 from urllib.parse import urlsplit
 from app.core.config import settings
@@ -121,7 +129,7 @@ def guarded_http_groups(image: str) -> None:
     docker('pull',pg_ref,timeout=300)
     pg_image = image_id(pg_ref)
     total = 0
-    for file, (db, names) in GROUPS.items():
+    for file, (db, names) in (GROUPS | RECOVERY_GROUP).items():
         token = secrets.token_hex(6)
         label = 'obrportal.ci.guarded='+token
         marker = ('OBRPORTAL_STEP36F_SYNTHETIC_ONLY_'+token if db=='regression_test'
@@ -183,7 +191,7 @@ def guarded_http_groups(image: str) -> None:
                  'SEED_ADMIN_PASSWORD':values['admin'],'SEED_DEMO_PASSWORD':values['learner'],'SEED_DEMO_ROLE':'learner_fl',
                  'UNIFY_ADMIN_TEST_DB_MARKER':marker,'UNIFY_LEARNER_TEST_DB_MARKER':marker}
             if db=='unify_account_02':env['UNIFY_MINTRUD_DISPOSABLE_MARKER']=marker
-            if db=='regression_test':env['OBRPORTAL_RECOVERY_DISPOSABLE_MARKER']=marker
+            if db=='regression_test' or file in RECOVERY_GROUP:env['OBRPORTAL_RECOVERY_DISPOSABLE_MARKER']=marker
             flags=[x for k,v in env.items() for x in ('-e',k+'='+v)]
             app=start('app',mode,image,[*safe,'--memory','1536m','--pids-limit','256','--tmpfs','/tmp:rw,nosuid,nodev,size=512m,mode=1777','--workdir','/app',*flags,'--entrypoint','python'],['-B','-c','import time;time.sleep(3600)'])
             def app_exec(*args,timeout=180):
@@ -222,5 +230,5 @@ def guarded_http_groups(image: str) -> None:
                     errors.append(cid)
             if errors:raise RuntimeError('GUARDED_CLEANUP_REVIEW:'+','.join(errors))
             print('GUARDED_GROUP_CLEANUP=PASS',flush=True)
-    if total!=35:raise RuntimeError('GUARDED_HTTP_TOTAL')
-    print('UNIFY_GUARDED_HTTP=35/35_PASS',flush=True)
+    if total!=36:raise RuntimeError('GUARDED_HTTP_TOTAL')
+    print('UNIFY_GUARDED_HTTP=36/36_PASS',flush=True)
