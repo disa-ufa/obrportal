@@ -11,6 +11,7 @@ import secrets
 import subprocess
 import sys
 import time
+from ci_unify_guarded_http import GUARDED_NODES, guarded_http_groups
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / '.github' / 'workflows' / 'ci.yml'
@@ -28,7 +29,7 @@ NODES = (
     'test_auth_rbac_admin_api.py::test_admin_can_delete_unused_organization',
     'test_auth_rbac_admin_api.py::test_admin_delete_organization_not_found_returns_404',
     'test_auth_rbac_admin_api.py::test_admin_apply_learner_import_returns_password_setup_invitation_for_new_user',
-)
+) + GUARDED_NODES
 
 
 def validate_contract() -> None:
@@ -361,6 +362,7 @@ def main() -> None:
         raise RuntimeError('Unrecognized arguments')
     image = ensure_ci()
     validate_collection()
+    guarded_http_groups(image)
     postgres_groups(image)
     http_group(image)
     print('R24M8_REGISTRY_CI_REGRESSION=PASS', flush=True)

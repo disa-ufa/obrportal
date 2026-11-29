@@ -9,13 +9,13 @@ from alembic.script import ScriptDirectory
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
-ROOT=Path(__file__).resolve().parents[3]
+ROOT=Path(__file__).resolve().parents[2]
 
 
 class MigrationTests(unittest.TestCase):
     def test_complete_graph(self):
         config=Config()
-        config.set_main_option('script_location',str(ROOT/'backend/alembic'))
+        config.set_main_option('script_location',str(ROOT/'alembic'))
         scripts=ScriptDirectory.from_config(config)
         self.assertEqual(scripts.get_heads(),['20261126_membership_reopen_guard'])
         self.assertEqual(scripts.get_bases(),['0001_initial_stage6'])
@@ -40,7 +40,7 @@ class MigrationTests(unittest.TestCase):
             module['downgrade']()
 
     def emit(self,name):
-        module=runpy.run_path(str(ROOT/'backend/alembic/versions'/name))
+        module=runpy.run_path(str(ROOT/'alembic/versions'/name))
         stream=io.StringIO()
         context=MigrationContext.configure(dialect_name='postgresql',opts={'as_sql':True,'output_buffer':stream})
         with patch('alembic.op.execute',Operations(context).execute):

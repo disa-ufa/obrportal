@@ -316,7 +316,42 @@ jobs:
             --deselect=app/tests/test_m231d2c3_storage_failure.py::test_m231d2c3_real_pg_commit_ack_loss \
             --deselect=app/tests/test_auth_rbac_admin_api.py::test_admin_can_delete_unused_organization \
             --deselect=app/tests/test_auth_rbac_admin_api.py::test_admin_delete_organization_not_found_returns_404 \
-            --deselect=app/tests/test_auth_rbac_admin_api.py::test_admin_apply_learner_import_returns_password_setup_invitation_for_new_user
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_admin_apply_learner_import_returns_password_setup_invitation_for_new_user \
+            --deselect=app/tests/test_account_activities_api.py::test_account_activities_aggregate_quiz_and_assignment_state \
+            --deselect=app/tests/test_account_lesson_progress_api.py::test_learner_can_complete_lesson_and_detail_returns_progress \
+            --deselect=app/tests/test_account_lesson_progress_api.py::test_lesson_auto_completion_rejects_repeat_mutation \
+            --deselect=app/tests/test_account_lesson_progress_api.py::test_lesson_complete_rejects_foreign_enrollment_foreign_lesson_and_guest \
+            --deselect=app/tests/test_account_lesson_progress_api.py::test_course_completion_requires_required_lessons \
+            --deselect=app/tests/test_account_lesson_progress_api.py::test_lesson_complete_rejects_completed_course \
+            --deselect=app/tests/test_account_lesson_progress_api.py::test_course_completion_falls_back_to_all_active_lessons_when_none_are_required \
+            --deselect=app/tests/test_account_lesson_progress_api.py::test_course_auto_completion_ignores_incomplete_optional_lesson \
+            --deselect=app/tests/test_account_registry_readiness_propagation_api.py::test_account_profile_snils_addition_refreshes_mintrud_to_ready \
+            --deselect=app/tests/test_account_registry_readiness_propagation_api.py::test_account_profile_snils_removal_refreshes_mintrud_to_pending_data \
+            --deselect=app/tests/test_account_registry_readiness_propagation_api.py::test_account_profile_change_invalidates_approved_mintrud \
+            --deselect=app/tests/test_account_registry_readiness_propagation_api.py::test_account_profile_unrelated_field_does_not_refresh_registry \
+            --deselect=app/tests/test_admin_action_required_filters_api.py::test_admin_enrollments_action_required_filter \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_admin_list_validate_and_permissions \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_admin_context_write_api \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_admin_approval_state_machine \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_admin_submission_attempt_history \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_admin_manual_submission_reconciliation \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_admin_submission_attempt_download \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_admin_export_preparation_api \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_rework_api_contract \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_portal_artifact_official_xml_contract \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_internal_export_rejects_stale_approval \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_admin_can_regenerate_generated_completion_document \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_learner_can_start_and_complete_self_enrolled_course \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_account_course_progress_dates_are_returned \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_complete_course_creates_draft_document \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_draft_completion_document_cannot_be_downloaded_by_learner \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_admin_can_publish_completion_document_for_learner_download \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_learner_course_completion_generates_draft_pdf_file \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_completion_document_keeps_enrollment_course_and_user_integrity \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_admin_can_publish_generated_completion_pdf_without_reupload \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_public_can_verify_published_generated_completion_pdf \
+            --deselect=app/tests/test_learner_documents_backend_api_contract.py::test_learner_documents_contract_fields_filters_and_public_verification \
+            --deselect=app/tests/test_learner_documents_backend_api_contract.py::test_learner_document_download_rejects_foreign_learner
 
       - name: Run isolated registry PostgreSQL and HTTP regressions
         run: |
