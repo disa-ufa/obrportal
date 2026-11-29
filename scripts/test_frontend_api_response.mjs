@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { createCompetitionDraftApi } from '../frontend/src/api/competitionDraft.mjs';
+import { COMPETITION_CABINET_ENABLED } from '../frontend/src/api/competitionActivation.mjs';
 
 const source = fs.readFileSync(new URL('../frontend/src/api/client.js', import.meta.url), 'utf8');
 function storage() {
@@ -14,21 +16,30 @@ function load(text) {
   // Request/response handling is executed unchanged from the real source.
   const context = vm.createContext({ FormData, Blob, URL, URLSearchParams, AbortController, DOMException,
     Event, setTimeout, clearTimeout, sessionStorage:storage(), localStorage:storage(), window:new EventTarget(),
+    createCompetitionDraftApi, COMPETITION_CABINET_ENABLED,
     __env:{PROD:true}, fetch:async()=>{throw Error('Unexpected fetch')} });
+  const imports = [
+    'import { createCompetitionDraftApi } from "./competitionDraft.mjs";',
+    'import { COMPETITION_CABINET_ENABLED } from "./competitionActivation.mjs";',
+  ];
+  for (const statement of imports) {
+    assert.equal(text.split(statement).length, 2, 'Unexpected module import');
+    text = text.replace(statement, '');
+  }
   const executable = text.replace(/import\.meta\.env/g,'__env')
     .replace(/\bexport\s+(?=(?:async\s+)?function\b|const\b|let\b)/g,'');
   vm.runInContext(executable+'\nglobalThis.api = { request, storeToken, clearToken, getCurrentUser, uploadAdminMintrudScan };',context);
   return context;
 }
 const response = (status,body) => ({ok:status>=200&&status<300,status,text:async()=>body});
-async function contract(text, alter = api => api) {
-  const c=load(text), a=alter(c.api);
+async function contract(c, alter = api => api) {
+  const a=alter(c.api);
   a.storeToken('synthetic');
   c.fetch=async(url,options)=>{
     assert.equal(url,'/api/v1/auth/me'); assert.equal(options.headers.Authorization,'Bearer synthetic');
     return response(200,'{"id":"synthetic","value":7}');
   };
-  assert.equal((await a.getCurrentUser()).value,7);
+  assert.equal((await a.getCurrentUser())?.value,7);
   c.fetch=async()=>response(204,'');assert.equal(await a.request('/empty'),null);
   for(const status of [401,403,409,415,422,500]) {
     c.fetch=async()=>response(status,JSON.stringify({detail:'synthetic refusal',code:'synthetic'}));
@@ -54,7 +65,7 @@ async function contract(text, alter = api => api) {
   await assert.rejects(()=>a.request('/invalid-json'));
 }
 
-test('real API response, authorization, JSON and FormData contract',()=>contract(source));
+test('real API response, authorization, JSON and FormData contract',()=>contract(load(source)));
 // Broken handlers are injected at the API interface. Equivalent correct
 // implementations need not retain particular source-code fragments.
 for(const [name,alter] of [
@@ -67,5 +78,9 @@ for(const [name,alter] of [
   ['successful JSON discarded', api=>({...api, getCurrentUser:async()=>{await api.getCurrentUser();return null}})],
   ['authorization removed', api=>({...api, getCurrentUser:async()=>{api.clearToken();return api.getCurrentUser()}})],
 ]) test('negative guard rejects '+name,async()=>{
-  await assert.rejects(()=>contract(source,alter));
+  const context = load(source);
+  await assert.rejects(
+    ()=>contract(context,alter),
+    error=>error?.code === 'ERR_ASSERTION'
+  );
 });
