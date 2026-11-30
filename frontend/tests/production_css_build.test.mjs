@@ -1,0 +1,10 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { checkProductionCss } from '../scripts/check-production-css.mjs';
+const valid = '.flex{display:flex}.grid{display:grid}.hidden{display:none}.p-6{padding:1.5rem}@media(min-width:1024px){.lg\\:flex{display:flex}}';
+test('complete responsive utilities accepted', () => assert.doesNotThrow(() => checkProductionCss(valid)));
+test('Vite minified range media accepted', () => assert.doesNotThrow(() => checkProductionCss(valid.replace('min-width:1024px','width>=1024px'))));
+test('reset-only CSS rejected', () => assert.throws(() => checkProductionCss('*,::before{box-sizing:border-box}')));
+test('missing or wrong flex rule rejected', () => assert.throws(() => checkProductionCss(valid.replace('display:flex', 'display:block'))));
+test('missing responsive rules rejected', () => assert.throws(() => checkProductionCss(valid.replace('1024px','999px'))));
+test('unprocessed Tailwind rejected', () => assert.throws(() => checkProductionCss(valid+'@tailwind utilities;')));

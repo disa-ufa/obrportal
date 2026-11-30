@@ -29,6 +29,7 @@ def complete_course_and_get_document() -> tuple[str, str, str, dict, dict]:
     course_id = str(created["course"]["id"])
     lesson_id = str(created["lesson"]["id"])
 
+    prepare_completion_fixture(admin_token, learner_token, course_id)
     enrollment = enroll_learner_to_course(learner_token, course_id)
     enrollment_id = str(enrollment["enrollment_id"])
 
@@ -42,6 +43,7 @@ def complete_course_and_get_document() -> tuple[str, str, str, dict, dict]:
     assert isinstance(started, dict)
     assert started["enrollment_id"] == enrollment_id
     assert started["status"] == "active"
+    assert_completion_fixture_ready(learner_token, enrollment_id)
 
     status, completed = request_json(
         "POST",
@@ -68,6 +70,7 @@ def complete_course_and_get_document() -> tuple[str, str, str, dict, dict]:
 
 
 def test_learner_documents_contract_fields_filters_and_public_verification() -> None:
+    require_disposable_learner_database()
     admin_token: str | None = None
     course_id: str | None = None
     enrollment_id: str | None = None
@@ -149,14 +152,12 @@ def test_learner_documents_contract_fields_filters_and_public_verification() -> 
             assert status == 404
             assert status_by_number == 404
     finally:
-        if admin_token is not None and enrollment_id is not None:
-            delete_admin_documents_for_enrollment(admin_token, enrollment_id)
-            delete_admin_enrollment(admin_token, enrollment_id)
-        if admin_token is not None and course_id is not None:
-            delete_admin_course(admin_token, course_id)
+        # Preserve synthetic history until database teardown.
+        pass
 
 
 def test_learner_document_download_rejects_foreign_learner() -> None:
+    require_disposable_learner_database()
     admin_token: str | None = None
     course_id: str | None = None
     enrollment_id: str | None = None
@@ -177,8 +178,13 @@ def test_learner_document_download_rejects_foreign_learner() -> None:
         assert status == 404
         assert isinstance(payload, dict)
     finally:
-        if admin_token is not None and enrollment_id is not None:
-            delete_admin_documents_for_enrollment(admin_token, enrollment_id)
-            delete_admin_enrollment(admin_token, enrollment_id)
-        if admin_token is not None and course_id is not None:
-            delete_admin_course(admin_token, course_id)
+        # Preserve synthetic history until database teardown.
+        pass
+
+
+from test_account_lesson_progress_api import (
+    require_disposable_learner_database,
+    prepare_completion_fixture,
+    assert_completion_fixture_ready,
+    assert_protected_training_history,
+)

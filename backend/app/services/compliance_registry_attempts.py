@@ -261,6 +261,23 @@ async def create_registry_submission_attempt(
             "Registry obligation was not found"
         )
 
+    # Externally registered Mintrud obligations must not acquire
+    # new submission attempts, even through a lower-level caller.
+    # Preserve existing FRDO and lawful correction-cycle behavior.
+    if (
+        obligation.registry == REGISTRY_MINTRUD
+        and (
+            obligation.status == OBLIGATION_STATUS_ACCEPTED
+            or getattr(obligation, "accepted_at", None) is not None
+            or getattr(obligation, "external_id", None) is not None
+        )
+    ):
+        raise RegistrySubmissionAttemptError(
+            "Registry obligation lifecycle does not allow "
+            "a new Mintrud attempt: accepted or external "
+            "registration evidence"
+        )
+
     # An explicit negative/pending FRDO decision must veto new attempts
     # even while the legacy applicability feature flag is disabled.
     # Other registry behavior remains controlled by the existing flag.

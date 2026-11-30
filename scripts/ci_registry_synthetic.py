@@ -11,6 +11,7 @@ import secrets
 import subprocess
 import sys
 import time
+from ci_unify_guarded_http import GUARDED_NODES, RECOVERY_NODE, guarded_http_groups
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / '.github' / 'workflows' / 'ci.yml'
@@ -28,7 +29,7 @@ NODES = (
     'test_auth_rbac_admin_api.py::test_admin_can_delete_unused_organization',
     'test_auth_rbac_admin_api.py::test_admin_delete_organization_not_found_returns_404',
     'test_auth_rbac_admin_api.py::test_admin_apply_learner_import_returns_password_setup_invitation_for_new_user',
-)
+) + GUARDED_NODES
 
 
 def validate_contract() -> None:
@@ -90,6 +91,13 @@ def validate_collection() -> None:
     extra_selection = [f'app/tests/{file}' for file in FULL_FILES]
     extra_selection += [f'app/tests/{node}' for node in NODES]
     extra = collect(extra_selection)
+    prefix = 'app/tests/' + RECOVERY_NODE.split('::', 1)[0] + '::'
+    recovery = {node for node in full if node.startswith(prefix)}
+    if recovery != {'app/tests/' + RECOVERY_NODE}:
+        raise RuntimeError('RECOVERY_COLLECTION_MISMATCH')
+    if not recovery <= extra:
+        raise RuntimeError('RECOVERY_PARTITION_MISMATCH')
+    print('RECOVERY_ROUTING_CONTRACT=PASS', flush=True)
     lost = full - main - extra
     unexpected = (main | extra) - full
     repeated = main & extra
@@ -336,7 +344,6 @@ def http_group(image: str) -> None:
             'app/tests/test_auth_rbac_admin_api.py::test_admin_can_delete_unused_organization',
             'app/tests/test_auth_rbac_admin_api.py::test_admin_delete_organization_not_found_returns_404',
             'app/tests/test_auth_rbac_admin_api.py::test_admin_apply_learner_import_returns_password_setup_invitation_for_new_user',
-            'app/tests/test_mintrud_recovery_flow_api.py::test_legacy_reapproval_batch_download_repeat_history_and_no_external_transition',
         ]
         try:
             command(app_args(image, network, url, test_env) +
@@ -361,6 +368,7 @@ def main() -> None:
         raise RuntimeError('Unrecognized arguments')
     image = ensure_ci()
     validate_collection()
+    guarded_http_groups(image)
     postgres_groups(image)
     http_group(image)
     print('R24M8_REGISTRY_CI_REGRESSION=PASS', flush=True)

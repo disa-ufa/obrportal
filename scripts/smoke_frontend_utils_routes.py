@@ -683,6 +683,15 @@ def main() -> None:
     )
     require_contains(
         "frontend/src/pages/AdminRegistriesPage.jsx",
+        [
+            'import { MainMintrudRegistriesPage } from "./MainMintrudRegistriesPage";',
+            '<MainMintrudRegistriesPage active={route.registry === "mintrud"} onFrdo={() => navigate("frdo")} />',
+            '<FrdoRegistryWorkspace active={route.registry === "frdo"} onMintrud={() => navigate("mintrud")} />',
+            '<div hidden={route.view === "batches"}>',
+        ],
+    )
+    require_contains(
+        "frontend/src/pages/MainMintrudRegistriesPage.jsx",
         ["prepareAndDownloadMintrudBatch({", "validated?.obligation?.status", "Повторно утвердить"],
     )
     print("Frontend utils/routes behavior smoke passed")

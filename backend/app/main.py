@@ -10,6 +10,32 @@ app = FastAPI(
     description="Backend каркас единой образовательной платформы: health, readiness, auth/RBAC skeleton.",
 )
 
+from app.services.registry_session_coordination import RegistryCatalogLockTimeout
+
+
+async def _registry_catalog_lock_timeout_handler(request, exc):
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": {
+                "code": "registry.catalog_lock_timeout",
+                "message": "Operation temporarily unavailable. Check its current state before retrying.",
+            }
+        },
+        headers={
+            "Retry-After": "5",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+app.add_exception_handler(
+    RegistryCatalogLockTimeout,
+    _registry_catalog_lock_timeout_handler,
+)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
@@ -29,3 +55,6 @@ async def health() -> dict:
         "environment": settings.environment,
         "version": settings.app_version,
     }
+
+from app.db.mintrud_reader import dispose_reader_engine
+app.add_event_handler("shutdown", dispose_reader_engine)

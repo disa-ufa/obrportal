@@ -23,18 +23,46 @@ pytestmark=pytest.mark.skipif(not os.getenv('STEP36E_DATABASE'),reason='explicit
 @pytest.mark.asyncio
 async def test_real_batch_lifecycle_and_concurrency(monkeypatch):
  from app.db.seed import seed
+ from datetime import datetime, timezone
+ from app.core.config import settings
+ from sqlalchemy.engine import make_url
+ from app.models.enrollment import Enrollment
+ from app.models.mintrud_registry_context import MintrudRegistryContext
+ from app.models.registry_applicability import RegistryApplicabilityEvent
+ from app.models.registry_obligation import RegistrySubmissionAttempt
+ from app.services.completion_documents import load_completion_document_context
+ from app.services.mintrud_learn_programs import load_course_mintrud_learn_programs
+ from app.services.mintrud_reporting_organization import resolve_mintrud_reporting_organization
+ from app.services.compliance_registry_approval import apply_registry_approval, build_registry_approval_snapshot
+ marker=os.environ['STEP36E_DISPOSABLE_MARKER']
+ target_url=make_url(str(settings.database_url))
+ assert target_url.host=='127.0.0.1' and target_url.port==5432 and target_url.username=='obrtest' and target_url.database=='unify_account_01'
+ assert os.environ['STEP36E_DATABASE']=='unify_account_01'
+ assert marker.startswith('OBRPORTAL_UNIFY_ACCOUNT_SYNTHETIC_ONLY_') and marker.endswith('_unify_account_01')
+ assert set(os.listdir('/sys/class/net'))=={'lo'}
+ assert os.geteuid()!=0 and os.statvfs('/qualification').f_flag & os.ST_RDONLY
+ assert settings.environment=='local' and settings.production_exports_enabled is True
+ assert settings.local_mintrud_xml_export_enabled is False and settings.mintrud_production_read_enabled is False
+ assert os.environ['EMAIL_DELIVERY_ENABLED']=='false'
+ evidence_dir=Path(os.environ['STEP36E_EVIDENCE_DIR']).resolve()
+ assert evidence_dir==Path('/tmp/unify-account-01/step36e-evidence')
+ assert Path(settings.document_storage_dir).resolve()==evidence_dir.parent/'private'
  from app.main import app
  from app.tests.test_admin_mintrud_registry_api import create_mintrud_fixture
  from app.tests.test_admin_frdo_registry_api import create_frdo_fixture
  from test_account_learner_profile_api import unique_snils
  async with AsyncSessionLocal() as s:
   assert await s.scalar(text('select current_database()'))==os.environ['STEP36E_DATABASE']
-  assert await s.scalar(text("select shobj_description(oid,'pg_database') from pg_database where datname=current_database()"))=='OBRPORTAL_R24M7D1_SYNTHETIC_ONLY'
+  assert await s.scalar(text("select shobj_description(oid,'pg_database') from pg_database where datname=current_database()"))==marker
+  assert (await s.execute(text('select current_user, host(inet_server_addr())'))).one()==('obrtest','127.0.0.1')
+  assert await s.scalar(text("select not rolsuper and not rolcreatedb and not rolcreaterole from pg_roles where rolname=current_user")) is True
+  assert await s.scalar(text("select count(*) from pg_trigger where tgrelid='public.registry_applicability_events'::regclass and tgname='trg_registry_applicability_events_append_only' and tgenabled in ('O','A') and not tgisinternal"))==1
   assert await s.scalar(text('SHOW transaction_isolation'))=='read committed'
   head=await s.scalar(text('select version_num from alembic_version'))
   index=await s.scalar(text("select indexdef from pg_indexes where indexname='uq_registry_batch_item_obligation_approval_event'"))
-  assert head=='20261021_registry_approval_event' and 'UNIQUE' in index
-  Path('/out/schema-proof.json').write_text(json.dumps({'head':head,'unique_index':index,'isolation':'read committed'}))
+  assert head=='20261126_membership_reopen_guard' and index is not None and 'UNIQUE' in index
+  evidence_dir.mkdir(exist_ok=False)
+  Path(str(evidence_dir)+'/schema-proof.json').write_text(json.dumps({'head':head,'unique_index':index,'isolation':'read committed'}))
  await seed()
  password=secrets.token_urlsafe(24);email='step36e-'+secrets.token_hex(8)+'@example.test'
  async with AsyncSessionLocal() as s:
@@ -55,10 +83,10 @@ async def test_real_batch_lifecycle_and_concurrency(monkeypatch):
   async def call(reg,oid,action):
    response=await client.post(f'/api/v1/admin/{reg}/obligations/{oid}/{action}')
    events.append({'registry':reg,'action':action,'status':response.status_code,'response':response.json()})
-   Path('/out/pg-http.json').write_text(json.dumps(events,ensure_ascii=False,indent=2))
+   Path(str(evidence_dir)+'/pg-http.json').write_text(json.dumps(events,ensure_ascii=False,indent=2))
    assert response.status_code==200,response.text
    return response
-  async def fixture(reg,decision=True,approved=True):
+  async def fixture(reg,decision=True,approved=True,historical_missing=False):
    f=await asyncio.to_thread(create_mintrud_fixture,with_context=True) if reg=='mintrud' else await asyncio.to_thread(create_frdo_fixture,with_profile=True,with_context=True)
    async with AsyncSessionLocal() as s:
     profile=await s.scalar(select(LearnerProfile).where(LearnerProfile.user_id==f['user_id']))
@@ -72,8 +100,28 @@ async def test_real_batch_lifecycle_and_concurrency(monkeypatch):
      o=await s.get(RegistryObligation,f['obligation_id']);current=await load_current_registry_applicability_inputs(session=s,obligation=o)
      await persist_registry_applicability(session=s,enrollment_id=o.enrollment_id,evaluation=current.evaluation,input_fingerprint=current.fingerprint)
      await s.commit()
-   await call(reg,f['obligation_id'],'validate')
-   if approved:await call(reg,f['obligation_id'],'approve')
+   validated=await call(reg,f['obligation_id'],'validate')
+   assert validated.json()['is_ready'] is True,validated.text
+   if historical_missing:
+    # Only simulate a pre-applicability historical approval in the disposable DB.
+    # Use real snapshot/capture logic; never remove an applicability decision/event.
+    assert reg=='mintrud' and not decision and approved
+    async with AsyncSessionLocal() as s:
+     o=await s.get(RegistryObligation,f['obligation_id'])
+     assert o.status in ('ready','needs_approval') and o.approval_event_id is None
+     assert await s.scalar(select(func.count()).select_from(RegistryApplicabilityRecord).where(RegistryApplicabilityRecord.enrollment_id==o.enrollment_id))==0
+     assert await s.scalar(select(func.count()).select_from(RegistryApplicabilityEvent).where(RegistryApplicabilityEvent.enrollment_id==o.enrollment_id))==0
+     assert await s.scalar(select(func.count()).select_from(RegistrySubmissionBatchItem).where(RegistrySubmissionBatchItem.obligation_id==o.id))==0
+     assert await s.scalar(select(func.count()).select_from(RegistrySubmissionAttempt).where(RegistrySubmissionAttempt.obligation_id==o.id))==0
+     enrollment=await s.get(Enrollment,o.enrollment_id)
+     course,learner,profile,organization=await load_completion_document_context(enrollment,s)
+     context=await s.scalar(select(MintrudRegistryContext).where(MintrudRegistryContext.obligation_id==o.id))
+     programs=await load_course_mintrud_learn_programs(s,course_id=str(course.id),active_only=True)
+     snapshot=build_registry_approval_snapshot(registry='mintrud',mintrud_reporting_organization=resolve_mintrud_reporting_organization(),enrollment=enrollment,course=course,learner_profile=profile,mintrud_context=context,mintrud_learn_programs=programs)
+     apply_registry_approval(o,current_snapshot=snapshot,approved_by_user_id=str(user.id),approved_at=datetime.now(timezone.utc))
+     assert o.status=='approved' and o.approval_event_id and o.approval_fingerprint
+     await s.commit()
+   elif approved:await call(reg,f['obligation_id'],'approve')
    return f
   for reg in ['mintrud','frdo']:
    f=await fixture(reg);oid=f['obligation_id'];url=f'/api/v1/admin/{reg}/batches';payload={'obligation_ids':[oid]}
@@ -93,7 +141,7 @@ async def test_real_batch_lifecycle_and_concurrency(monkeypatch):
    async with AsyncSessionLocal() as s:
     assert await s.scalar(select(func.count()).select_from(RegistrySubmissionBatchItem).where(RegistrySubmissionBatchItem.obligation_id==oid))==1
    download=await client.get(url+'/'+batch_id+'/download');assert download.status_code==200,download.text
-   Path('/out/'+reg+'-step36e.'+('xml' if reg=='mintrud' else 'xlsx')).write_bytes(download.content)
+   Path(str(evidence_dir)+'/'+reg+'-step36e.'+('xml' if reg=='mintrud' else 'xlsx')).write_bytes(download.content)
    # Complete a legitimate rejection/rework/reapproval cycle via real API.
    if reg=='mintrud':
     rr=await client.post(url+'/'+batch_id+'/imported');assert rr.status_code==200,rr.text
@@ -172,7 +220,7 @@ async def test_real_batch_lifecycle_and_concurrency(monkeypatch):
     ack_download = await client.get(url+'/'+str(row.id)+'/download')
     assert ack_download.status_code == 200
     assert ack_download.content == persisted_bytes
-    Path('/out/'+reg+'-ack-storage.json').write_text(json.dumps({'storage_root':str(get_private_storage_root()),'artifact_path':row.artifact_path,'exists':True,'sql_probe':result.value,'sha256':sha256(persisted_bytes).hexdigest(),'http_download':ack_download.status_code,'http_matches_file':True}))
+    Path(str(evidence_dir)+'/'+reg+'-ack-storage.json').write_text(json.dumps({'storage_root':str(get_private_storage_root()),'artifact_path':row.artifact_path,'exists':True,'sql_probe':result.value,'sha256':sha256(persisted_bytes).hexdigest(),'http_download':ack_download.status_code,'http_matches_file':True}))
    # The same application session must re-acquire C after COMMIT.
    async with AsyncSessionLocal() as reused:
     await reused.execute(text('select 1'));await reused.commit()
@@ -206,10 +254,24 @@ async def test_real_batch_lifecycle_and_concurrency(monkeypatch):
    unapproved=await fixture(reg,approved=False)
    forbidden=await client.post(url,json={'obligation_ids':[unapproved['obligation_id']]})
    assert forbidden.status_code==409,forbidden.text
-   # No historical fixture is repaired. A new missing-decision fixture must fail.
-   missing=await fixture(reg,False)
+   # A fresh Mintrud approval now persists current applicability automatically.
+   if reg=='mintrud':
+    auto=await fixture(reg,False)
+    async with AsyncSessionLocal() as s:
+     saved=await s.scalar(select(RegistryApplicabilityRecord).where(RegistryApplicabilityRecord.enrollment_id==auto['enrollment_id'],RegistryApplicabilityRecord.registry==reg))
+     assert saved is not None and saved.decision=='required' and saved.source=='auto'
+     assert await s.scalar(select(func.count()).select_from(RegistryApplicabilityEvent).where(RegistryApplicabilityEvent.applicability_id==saved.id))>=1
+   # Preserve the missing-decision export denial using a historical Mintrud
+   # fixture (fresh Mintrud approval cannot create that state anymore).
+   missing=await fixture(reg,False,historical_missing=(reg=='mintrud'))
+   async with AsyncSessionLocal() as s:
+    assert await s.scalar(select(func.count()).select_from(RegistryApplicabilityRecord).where(RegistryApplicabilityRecord.enrollment_id==missing['enrollment_id'],RegistryApplicabilityRecord.registry==reg))==0
    denied=await client.post(url,json={'obligation_ids':[missing['obligation_id']]})
    assert denied.status_code==409 and 'applicability_missing' in denied.text,denied.text
+   async with AsyncSessionLocal() as s:
+    assert await s.scalar(select(func.count()).select_from(RegistryApplicabilityRecord).where(RegistryApplicabilityRecord.enrollment_id==missing['enrollment_id'],RegistryApplicabilityRecord.registry==reg))==0
+    assert await s.scalar(select(func.count()).select_from(RegistryApplicabilityEvent).where(RegistryApplicabilityEvent.enrollment_id==missing['enrollment_id'],RegistryApplicabilityEvent.registry==reg))==0
+    assert await s.scalar(select(func.count()).select_from(RegistrySubmissionBatchItem).where(RegistrySubmissionBatchItem.obligation_id==missing['obligation_id']))==0
    events.append({'registry':reg,'waiting_locks':waiting,'repeat':repeat.status_code,'reapproval':reapproved.status_code,'source_race':stale.status_code,'export_first_race':'PASS','explicit_denial':refused.status_code,'different_actors':True,'after_artifact_failure':'ROLLED_BACK_CLEANED','unapproved':forbidden.status_code,'reused_session':'PASS','cancellation_while_waiting':'PASS','commit_ack_loss':'COMMITTED_ARTIFACT_PRESERVED','concurrent':[x.status_code for x in responses],'missing':denied.status_code,'artifact_bytes':len(download.content)})
-   Path('/out/pg-http.json').write_text(json.dumps(events,ensure_ascii=False,indent=2))
+   Path(str(evidence_dir)+'/pg-http.json').write_text(json.dumps(events,ensure_ascii=False,indent=2))
  await engine.dispose()

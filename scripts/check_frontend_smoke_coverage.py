@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from functools import lru_cache
 from pathlib import Path
+from m4_frontend_coverage import coverage, M4_MODULES
+from run_frontend_node_tests import collect_unit_tests
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +52,7 @@ REQUIRED_FRONTEND_SMOKE_SCRIPTS = [
     "scripts/smoke_public_pages.py",
     "scripts/smoke_account_page.py",
     "scripts/smoke_frontend_hooks_layout.py",
+    "scripts/run_frontend_node_tests.py",
     "scripts/smoke_frontend_utils_routes.py",
     "scripts/smoke_documents_page.py",
     "scripts/smoke_admin_components.py",
@@ -105,17 +109,32 @@ def collect_check_scripts_text() -> str:
         key=lambda path: path.as_posix().lower(),
     )
 
-    return "\n".join(read_text(path) for path in script_files)
+    node_tests = collect_unit_tests()
+    return "\n".join(read_text(path) for path in [*script_files, *node_tests])
+
+
+@lru_cache(maxsize=1)
+def executed_coverage():
+    return coverage(ROOT)
 
 
 def is_likely_covered(path: Path, script_text: str) -> bool:
     relative_path = path.relative_to(ROOT).as_posix()
     filename = path.name
 
+    if relative_path in {'frontend/src/'+name for name in M4_MODULES}:
+        covered, errors = executed_coverage()
+        return relative_path in covered and not errors
     return relative_path in script_text or filename in script_text
 
 
 def main() -> None:
+    workflow = read_text(ROOT / ".github/workflows/ci.yml")
+    if "python scripts/run_frontend_node_tests.py" not in workflow:
+        raise SystemExit("FRONTEND_NODE_TEST_CI_GATE_MISSING")
+    covered, errors = executed_coverage()
+    if errors:
+        raise SystemExit('\n'.join(errors))
     script_text = collect_check_scripts_text()
     frontend_diagnostics = get_frontend_smoke_guard_diagnostics(script_text)
 

@@ -29,7 +29,7 @@ frdo_form = FRDO_FORM.read_text(encoding="utf-8")
 for marker in [
     'key: "registries"',
     'path: "/admin/registries"',
-    '"documents", "registries"',
+    '"documents", "knowledgeProtocols", "registries"',
 ]:
     require(
         marker in routes,
@@ -93,7 +93,6 @@ for marker in [
     "isHistoricalInternalLifecycle",
     'data-testid="admin-registry-legacy-internal-lifecycle"',
     "artifactDownloadLabel",
-    "prepareAdminFrdoPortalArtifact",
     "admin-registries-frdo-portal-available",
     "frdoPortalAvailableTitle",
     "frdoPortalAvailable",
@@ -113,6 +112,10 @@ for marker in [
         "page contract missing: " + marker,
     )
 
+
+from frdo_ui_smoke_contract import check_frdo_workspace
+check_frdo_workspace(ROOT)
+require("prepareAdminFrdoPortalArtifact" not in page, "obsolete single-record exporter returned")
 
 require(
     "admin-registries-portal-unavailable"

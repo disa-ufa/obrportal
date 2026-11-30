@@ -54,10 +54,11 @@ async def wait_exclusive(e):
 @pytest.mark.parametrize('kind',['cli','seed','full_seed','direct'])
 async def test_real_writer_waits_before_sql_and_holds_c_through_commit(env,kind):
     e,url,maker=env; plan=await cli.operate(url)
-    trace=[];commits=[]
+    trace=[];commits=[];trace_args=[]
     def observe(conn,cursor,statement,parameters,context,executemany):
         if not TRACK.get() or statement==LOCK_SQL:return
         trace.append(statement)
+        trace_args.append(parameters)
         if statement.lstrip().upper().startswith(('INSERT','UPDATE','DELETE','LOCK TABLE')):
             assert conn.exec_driver_sql(LOCK_SQL).scalar_one()==1
     def before_commit(session):
@@ -78,9 +79,56 @@ async def test_real_writer_waits_before_sql_and_holds_c_through_commit(env,kind)
             assert not task.done()
             assert not any(x.lstrip().upper().startswith(('INSERT','UPDATE','DELETE','LOCK TABLE')) for x in trace)
             assert trace[0]=='SHOW transaction_isolation'
-            assert 'pg_advisory_xact_lock(' in trace[1]
+            # Current lock coordination first reads lock_timeout
+            # and may apply a bounded transaction-local timeout.
+            # No unrelated SQL is permitted before the exclusive fence.
+            import re
+
+            assert trace[1] == (
+                "SELECT setting::bigint FROM pg_settings "
+                "WHERE name = 'lock_timeout'"
+            )
+
+            assert len(trace) in (3, 4)
+
+            bind = r"\$1(?:::(?:VARCHAR|TEXT|INTEGER|BIGINT))?"
+
+            timeout_sql = (
+                r"SELECT set_config\('lock_timeout',\s*"
+                + bind + r",\s*true\)"
+            )
+
+            lock_sql = (
+                r"SELECT pg_advisory_xact_lock\(\$1"
+                r"(?:::(?:INTEGER|BIGINT))?,\s*\$2"
+                r"(?:::(?:INTEGER|BIGINT))?\)"
+            )
+
+            assert re.fullmatch(
+                lock_sql, trace[-1], flags=re.IGNORECASE
+            )
+
+            assert tuple(trace_args[-1]) == (NS, KEY)
+
+            timeout_changed = len(trace) == 4
+
+            if timeout_changed:
+                assert re.fullmatch(
+                    timeout_sql, trace[2], flags=re.IGNORECASE
+                )
+                assert tuple(trace_args[2]) == ("5000ms",)
+
+            lock_index = len(trace) - 1
             await holder.rollback()
             await asyncio.wait_for(task,5)
+
+            if timeout_changed:
+                assert trace[lock_index + 1] == trace[2]
+                restored = tuple(trace_args[lock_index + 1])
+                assert len(restored) == 1
+                assert re.fullmatch(r'[0-9]+ms', restored[0])
+                restored_ms = int(restored[0][:-2])
+                assert restored_ms == 0 or restored_ms > 5000
             assert commits==[True]
             assert any(x.lstrip().upper().startswith('INSERT') for x in trace)
         finally:

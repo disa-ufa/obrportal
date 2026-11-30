@@ -40,16 +40,55 @@ def _require_disposable_environment():
             "database opt-in"
         )
 
+    from sqlalchemy import text
+    import re
+
     database_url = str(settings.database_url)
     parsed = urlparse(database_url)
 
     assert parsed.scheme == "postgresql+asyncpg"
     assert parsed.hostname == "127.0.0.1"
-    assert parsed.path == "/regression_test"
-    assert parsed.username == "regression_test"
+    assert parsed.path == "/unify_account_01"
+    assert parsed.username == "obrtest"
+    assert parsed.port == 5432
 
     assert os.environ.get("DOCUMENT_STORAGE_DIR")
     assert base.BASE_URL.startswith("http://127.0.0.1:")
+    assert base.BASE_URL == "http://127.0.0.1:8000"
+    assert os.environ["DOCUMENT_STORAGE_DIR"] == "/tmp/unify-account-01/private"
+
+    marker = os.environ.get("UNIFY_FRDO_BATCH_DISPOSABLE_MARKER", "")
+    assert re.fullmatch(
+        r"OBRPORTAL_UNIFY_ACCOUNT_SYNTHETIC_ONLY_[0-9a-f]{12}_unify_account_01",
+        marker,
+    )
+
+    async def check_disposable():
+        engine = create_async_engine(database_url)
+        try:
+            async with engine.connect() as connection:
+                await connection.execute(text("BEGIN READ ONLY"))
+                await connection.execute(text("SET LOCAL statement_timeout = '5s'"))
+                identity = (await connection.execute(text(
+                    "SELECT current_database(), current_user, "
+                    "host(inet_server_addr()), "
+                    "shobj_description(oid,'pg_database') "
+                    "FROM pg_database WHERE datname=current_database()"
+                ))).one()
+                assert tuple(identity) == (
+                    "unify_account_01", "obrtest", "127.0.0.1", marker
+                )
+                assert (await connection.scalar(text(
+                    "SELECT rolsuper FROM pg_roles WHERE rolname=current_user"
+                ))) is False
+                assert (await connection.scalar(text(
+                    "SELECT version_num FROM alembic_version"
+                ))) == "20261126_membership_reopen_guard"
+                await connection.rollback()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check_disposable())
 
 
 def _request(method, path, payload=None, *, token):

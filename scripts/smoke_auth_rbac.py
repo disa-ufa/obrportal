@@ -3272,6 +3272,62 @@ def main() -> int:
     assert isinstance(self_enroll_course, dict)
     checks.append("self enrollment course create ok")
 
+    def prepare_smoke_course(course_id):
+        code, course = request_json(
+            "PATCH",
+            f"/api/v1/admin/courses/{course_id}",
+            body={
+                "mintrud_requirement_mode": "not_required",
+                "frdo_requirement_mode": "not_required",
+            },
+            token=admin_token,
+        )
+        assert_status(code, 200, "synthetic completion course policy")
+        assert course["mintrud_requirement_mode"] == "not_required"
+        assert course["frdo_requirement_mode"] == "not_required"
+
+    prepare_smoke_course(self_enroll_course["id"])
+
+    # Never overwrite an existing learner profile outside hosted CI.
+    if (
+        os.getenv("GITHUB_ACTIONS") == "true"
+        and os.getenv("CI") == "true"
+        and os.getenv("GITHUB_REPOSITORY") == "disa-ufa/obrportal"
+        and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
+        and BASE_URL == "http://localhost:8000"
+        and LEARNER_EMAIL == "learner@obrportal.local"
+        and health.get("environment") == "local"
+    ):
+        code, profile = request_json(
+            "PATCH",
+            "/api/v1/account/profile",
+            body={
+                "last_name": "Synthetic",
+                "first_name": "Learner",
+                "middle_name": "Test",
+                "birth_date": "1990-01-02",
+                "sex": "male",
+                "citizenship_country_code": "643",
+            },
+            token=learner_token,
+        )
+        assert_status(code, 200, "CI synthetic learner profile")
+        assert profile["last_name"] == "Synthetic"
+        assert profile["first_name"] == "Learner"
+
+    def assert_smoke_completion_ready(enrollment_id):
+        code, readiness = request_json(
+            "GET",
+            f"/api/v1/account/courses/{enrollment_id}/completion-readiness",
+            token=learner_token,
+        )
+        assert_status(code, 200, "completion readiness")
+        assert isinstance(readiness, dict)
+        assert readiness["status"] == "ready", readiness
+        assert readiness["is_ready"] is True, readiness
+        assert readiness["policy_unresolved"] is False, readiness
+        print("SMOKE_COMPLETION_READINESS=PASS", flush=True)
+
     status, self_enroll_module = request_json(
         "POST",
         "/api/v1/admin/courses/" + str(self_enroll_course["id"]) + "/modules",
@@ -3428,6 +3484,8 @@ def main() -> int:
     )
     checks.append("learner course completion requires required lesson")
 
+    assert_smoke_completion_ready(self_enrollment["enrollment_id"])
+
     status, detail_after_required_lesson = request_json(
         "POST",
         "/api/v1/account/courses/"
@@ -3547,6 +3605,7 @@ def main() -> int:
     )
     assert_status(status, 201, "admin completion course create")
     assert isinstance(admin_completion_course, dict)
+    prepare_smoke_course(admin_completion_course["id"])
 
     status, admin_completion_enrollment = request_json(
         "POST",
@@ -3560,6 +3619,8 @@ def main() -> int:
     )
     assert_status(status, 201, "admin completion enrollment create")
     assert isinstance(admin_completion_enrollment, dict)
+
+    assert_smoke_completion_ready(admin_completion_enrollment["id"])
 
     status, completed_admin_enrollment = request_json(
         "PATCH",
@@ -3602,17 +3663,29 @@ def main() -> int:
         "/api/v1/admin/enrollments/" + str(admin_completion_enrollment["id"]),
         token=admin_token,
     )
-    assert_status(status, 200, "admin completion enrollment cleanup delete")
+    assert_status(status, 409, "completed enrollment deletion protected")
     assert isinstance(deleted_admin_completion_enrollment, dict)
+    assert deleted_admin_completion_enrollment.get("detail")
+
+    status, preserved_admin_enrollment = request_json(
+        "GET",
+        "/api/v1/admin/enrollments/" + str(admin_completion_enrollment["id"]),
+        token=admin_token,
+    )
+    assert_status(status, 200, "completed enrollment preserved")
+    assert preserved_admin_enrollment["id"] == admin_completion_enrollment["id"]
+    for key in ("status", "started_at", "completed_at"):
+        assert preserved_admin_enrollment[key] == completed_admin_enrollment[key]
+    print("SMOKE_COMPLETED_HISTORY_PRESERVED=PASS", flush=True)
 
     status, deleted_admin_completion_course = request_json(
         "DELETE",
         "/api/v1/admin/courses/" + str(admin_completion_course["id"]),
         token=admin_token,
     )
-    assert_status(status, 200, "admin completion course cleanup delete")
+    assert_status(status, 400, "course with preserved enrollment cannot be deleted")
     assert isinstance(deleted_admin_completion_course, dict)
-    checks.append("admin completion draft document cleanup ok")
+    checks.append("admin completion history and course preserved")
 
     status, draft_download_payload = request_json(
         "GET",

@@ -4757,6 +4757,7 @@ def test_admin_can_regenerate_generated_completion_document() -> None:
     assert status == 201
     assert isinstance(created_course, dict)
 
+    prepare_unify_completion_fixture(admin_token, learner_token, created_course['id'])
     status, enrolled = request_json(
         "POST",
         f'/api/v1/account/courses/{created_course["id"]}/enroll',
@@ -4778,6 +4779,7 @@ def test_admin_can_regenerate_generated_completion_document() -> None:
     assert started["enrollment_id"] == enrollment_id
     assert started["status"] == "active"
 
+    assert_unify_completion_ready(learner_token, enrollment_id)
     status, completed = request_json(
         "POST",
         f"/api/v1/account/courses/{enrollment_id}/complete",
@@ -6340,6 +6342,7 @@ def test_learner_can_start_and_complete_self_enrolled_course() -> None:
     assert status == 201
     assert isinstance(created_course, dict)
 
+    prepare_unify_completion_fixture(admin_token, learner_token, created_course['id'])
     status, enrolled = request_json(
         "POST",
         f'/api/v1/account/courses/{created_course["id"]}/enroll',
@@ -6361,6 +6364,7 @@ def test_learner_can_start_and_complete_self_enrolled_course() -> None:
     assert started["enrollment_id"] == enrollment_id
     assert started["status"] == "active"
 
+    assert_unify_completion_ready(learner_token, enrollment_id)
     status, completed = request_json(
         "POST",
         f"/api/v1/account/courses/{enrollment_id}/complete",
@@ -6424,6 +6428,7 @@ def test_account_course_progress_dates_are_returned() -> None:
     assert status == 201
     assert isinstance(created_course, dict)
 
+    prepare_unify_completion_fixture(admin_token, learner_token, created_course['id'])
     status, enrolled = request_json(
         "POST",
         f'/api/v1/account/courses/{created_course["id"]}/enroll',
@@ -6449,6 +6454,7 @@ def test_account_course_progress_dates_are_returned() -> None:
     assert started["started_at"] is not None
     assert started["completed_at"] is None
 
+    assert_unify_completion_ready(learner_token, enrollment_id)
     status, completed = request_json(
         "POST",
         f"/api/v1/account/courses/{enrollment_id}/complete",
@@ -6505,6 +6511,7 @@ def test_complete_course_creates_draft_document() -> None:
     assert status == 201
     assert isinstance(created_course, dict)
 
+    prepare_unify_completion_fixture(admin_token, learner_token, created_course['id'])
     status, enrolled = request_json(
         "POST",
         f'/api/v1/account/courses/{created_course["id"]}/enroll',
@@ -6527,6 +6534,7 @@ def test_complete_course_creates_draft_document() -> None:
     assert started["enrollment_id"] == enrollment_id
     assert started["status"] == "active"
 
+    assert_unify_completion_ready(learner_token, enrollment_id)
     status, completed = request_json(
         "POST",
         f"/api/v1/account/courses/{enrollment_id}/complete",
@@ -6617,6 +6625,7 @@ def test_draft_completion_document_cannot_be_downloaded_by_learner() -> None:
     assert status == 201
     assert isinstance(created_course, dict)
 
+    prepare_unify_completion_fixture(admin_token, learner_token, created_course['id'])
     status, enrolled = request_json(
         "POST",
         f'/api/v1/account/courses/{created_course["id"]}/enroll',
@@ -6639,6 +6648,7 @@ def test_draft_completion_document_cannot_be_downloaded_by_learner() -> None:
     assert started["enrollment_id"] == enrollment_id
     assert started["status"] == "active"
 
+    assert_unify_completion_ready(learner_token, enrollment_id)
     status, completed = request_json(
         "POST",
         f"/api/v1/account/courses/{enrollment_id}/complete",
@@ -6704,6 +6714,7 @@ def test_admin_can_publish_completion_document_for_learner_download() -> None:
     assert status == 201
     assert isinstance(created_course, dict)
 
+    prepare_unify_completion_fixture(admin_token, learner_token, created_course['id'])
     status, enrolled = request_json(
         "POST",
         f'/api/v1/account/courses/{created_course["id"]}/enroll',
@@ -6726,6 +6737,7 @@ def test_admin_can_publish_completion_document_for_learner_download() -> None:
     assert started["enrollment_id"] == enrollment_id
     assert started["status"] == "active"
 
+    assert_unify_completion_ready(learner_token, enrollment_id)
     status, completed = request_json(
         "POST",
         f"/api/v1/account/courses/{enrollment_id}/complete",
@@ -7201,6 +7213,7 @@ def test_learner_course_completion_generates_draft_pdf_file() -> None:
     assert status == 201
     assert isinstance(created_course, dict)
 
+    prepare_unify_completion_fixture(admin_token, learner_token, created_course['id'])
     status, enrolled = request_json(
         "POST",
         f'/api/v1/account/courses/{created_course["id"]}/enroll',
@@ -7222,6 +7235,7 @@ def test_learner_course_completion_generates_draft_pdf_file() -> None:
     assert started["enrollment_id"] == enrollment_id
     assert started["status"] == "active"
 
+    assert_unify_completion_ready(learner_token, enrollment_id)
     status, completed = request_json(
         "POST",
         f"/api/v1/account/courses/{enrollment_id}/complete",
@@ -7375,6 +7389,7 @@ def test_completion_document_keeps_enrollment_course_and_user_integrity() -> Non
     assert status == 201
     assert isinstance(created_course, dict)
 
+    prepare_unify_completion_fixture(admin_token, learner_token, created_course['id'])
     status, enrolled = request_json(
         "POST",
         f'/api/v1/account/courses/{created_course["id"]}/enroll',
@@ -7396,6 +7411,7 @@ def test_completion_document_keeps_enrollment_course_and_user_integrity() -> Non
     assert started["enrollment_id"] == enrollment_id
     assert started["status"] == "active"
 
+    assert_unify_completion_ready(learner_token, enrollment_id)
     status, completed = request_json(
         "POST",
         f"/api/v1/account/courses/{enrollment_id}/complete",
@@ -7481,6 +7497,7 @@ def test_admin_can_publish_generated_completion_pdf_without_reupload() -> None:
     assert status == 201
     assert isinstance(created_course, dict)
 
+    prepare_unify_completion_fixture(admin_token, learner_token, created_course['id'])
     status, enrolled = request_json(
         "POST",
         f'/api/v1/account/courses/{created_course["id"]}/enroll',
@@ -7502,6 +7519,7 @@ def test_admin_can_publish_generated_completion_pdf_without_reupload() -> None:
     assert started["enrollment_id"] == enrollment_id
     assert started["status"] == "active"
 
+    assert_unify_completion_ready(learner_token, enrollment_id)
     status, completed = request_json(
         "POST",
         f"/api/v1/account/courses/{enrollment_id}/complete",
@@ -7606,6 +7624,7 @@ def test_public_can_verify_published_generated_completion_pdf() -> None:
     assert status == 201
     assert isinstance(created_course, dict)
 
+    prepare_unify_completion_fixture(admin_token, learner_token, created_course['id'])
     status, enrolled = request_json(
         "POST",
         f'/api/v1/account/courses/{created_course["id"]}/enroll',
@@ -7627,6 +7646,7 @@ def test_public_can_verify_published_generated_completion_pdf() -> None:
     assert started["enrollment_id"] == enrollment_id
     assert started["status"] == "active"
 
+    assert_unify_completion_ready(learner_token, enrollment_id)
     status, completed = request_json(
         "POST",
         f"/api/v1/account/courses/{enrollment_id}/complete",
@@ -9921,3 +9941,145 @@ def test_org_rep_can_delete_assigned_group_enrollment() -> None:
     )
     assert status == 404
     assert isinstance(repeated_delete_payload, dict)
+
+def require_unify_admin_database():
+
+    import asyncio
+    import os
+    import re
+
+    from sqlalchemy import text
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from app.core.config import settings
+
+    marker = os.environ["UNIFY_ADMIN_TEST_DB_MARKER"]
+    url = make_url(str(settings.database_url))
+
+    assert url.host == "127.0.0.1"
+    assert url.port == 5432
+    assert url.username == "obrtest"
+
+    if url.database == "regression_test":
+
+        assert re.fullmatch(
+            r"OBRPORTAL_STEP36F_SYNTHETIC_ONLY_[0-9a-f]{12}",
+            marker
+        )
+
+        assert os.environ[
+            "OBRPORTAL_RECOVERY_DISPOSABLE_MARKER"
+        ] == marker
+
+    else:
+
+        assert url.database == "unify_account_01"
+
+        assert re.fullmatch(
+            r"OBRPORTAL_UNIFY_ACCOUNT_SYNTHETIC_ONLY_"
+            r"[0-9a-f]{12}_unify_account_01",
+            marker
+        )
+
+    assert set(os.listdir("/sys/class/net")) == {"lo"}
+    assert os.environ["TEST_BASE_URL"] == "http://127.0.0.1:8000"
+    assert settings.production_exports_enabled is False
+    assert settings.local_mintrud_xml_export_enabled is False
+    assert settings.mintrud_production_read_enabled is False
+    assert settings.email_delivery_enabled is False
+
+    async def check():
+
+        engine = create_async_engine(
+            str(settings.database_url),
+            hide_parameters=True
+        )
+
+        try:
+
+            async with engine.connect() as connection:
+
+                await connection.execute(
+                    text("SET TRANSACTION READ ONLY")
+                )
+
+                row = (
+                    await connection.execute(text(
+                        "SELECT current_database(), current_user, "
+                        "host(inet_server_addr()), "
+                        "current_setting('server_version_num'), "
+                        "shobj_description(oid,'pg_database') "
+                        "FROM pg_database "
+                        "WHERE datname=current_database()"
+                    ))
+                ).one()
+
+                assert tuple(row) == (
+                    url.database,
+                    "obrtest",
+                    "127.0.0.1",
+                    "160013",
+                    marker
+                )
+
+                await connection.rollback()
+
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def prepare_unify_completion_fixture(
+    admin_token, learner_token, course_id
+):
+
+    require_unify_admin_database()
+
+    status, course = request_json(
+        "PATCH",
+        f"/api/v1/admin/courses/{course_id}",
+        {
+            "mintrud_requirement_mode": "not_required",
+            "frdo_requirement_mode": "not_required",
+        },
+        token=admin_token,
+    )
+
+    assert status == 200, course
+    assert course["mintrud_requirement_mode"] == "not_required"
+    assert course["frdo_requirement_mode"] == "not_required"
+
+    status, profile = request_json(
+        "PATCH",
+        "/api/v1/account/profile",
+        {
+            "last_name": "Synthetic",
+            "first_name": "Learner",
+            "middle_name": "Test",
+            "birth_date": "1990-01-02",
+            "sex": "male",
+            "citizenship_country_code": "643",
+        },
+        token=learner_token,
+    )
+
+    assert status == 200, profile
+    assert profile["last_name"] == "Synthetic"
+    assert profile["first_name"] == "Learner"
+
+
+def assert_unify_completion_ready(
+    learner_token, enrollment_id
+):
+
+    status, readiness = request_json(
+        "GET",
+        f"/api/v1/account/courses/{enrollment_id}/completion-readiness",
+        token=learner_token,
+    )
+
+    assert status == 200, readiness
+    assert readiness["status"] == "ready", readiness
+    assert readiness["is_ready"] is True, readiness
+    assert readiness["policy_unresolved"] is False, readiness

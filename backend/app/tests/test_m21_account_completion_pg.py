@@ -24,11 +24,110 @@ from app.services.registry_action_lockset import (
     acquire_registry_source_write_fences,
 )
 
-from test_m21_enrollment_source_fence_pg import make_enrollment
+from test_m21_enrollment_source_fence_pg import make_enrollment as make_raw_enrollment
 from test_registry_applicability_writer_pg import (
     pg_applicability_db,
     _wait_for_pg_blocker,
 )
+
+
+
+async def make_enrollment(maker, *, missing=None):
+    """Create a synthetic enrollment satisfying the current readiness gate."""
+    from datetime import date
+
+    from app.models.course import Course
+    from app.models.learner_profile import LearnerProfile
+    from app.models.enrollment_employment_details import (
+        EnrollmentEmploymentDetails,
+    )
+    from app.services.compliance_registry_rules import (
+        evaluate_course_registry_requirements,
+    )
+
+    assert missing in (None, "first_name", "reporting_scenario")
+
+    course_id, actor_id, enrollment_id = await make_raw_enrollment(maker)
+
+    async with maker.begin() as session:
+        enrollment = await session.get(Enrollment, enrollment_id)
+        course = await session.get(Course, course_id)
+
+        rules = evaluate_course_registry_requirements(
+            regulatory_program_type=course.regulatory_program_type,
+            frdo_requirement_mode=course.frdo_requirement_mode,
+            mintrud_requirement_mode=course.mintrud_requirement_mode,
+        )
+
+        assert rules["frdo"].decision == "required"
+        assert rules["mintrud"].decision == "required"
+
+        assert await session.scalar(
+            select(LearnerProfile.id).where(
+                LearnerProfile.user_id == enrollment.user_id
+            )
+        ) is None
+
+        # Use distinct synthetic values from the historical test range.
+        # These values never leave the disposable PostgreSQL environment.
+        for suffix in range(990, 999):
+            snils = f"001-001-{suffix:03d} 00"
+
+            used = await session.scalar(
+                select(LearnerProfile.id).where(
+                    LearnerProfile.snils == snils
+                )
+            )
+
+            if used is None:
+                break
+        else:
+            raise AssertionError("Synthetic SNILS range exhausted")
+
+        session.add(LearnerProfile(
+            user_id=enrollment.user_id,
+            last_name="Synthetic",
+            first_name=None if missing == "first_name" else "Learner",
+            birth_date=date(1990, 1, 1),
+            sex="female",
+            citizenship_country_code="643",
+            no_middle_name=True,
+            snils=snils,
+        ))
+
+        session.add(EnrollmentEmploymentDetails(
+            enrollment_id=enrollment.id,
+            profession_or_position="Synthetic specialist",
+            reporting_scenario=(
+                None if missing == "reporting_scenario"
+                else "employer_self_training"
+            ),
+        ))
+
+        await session.flush()
+
+        readiness = await completion_service.get_completion_readiness(
+            session, enrollment
+        )
+
+        assert not readiness.invalid_fields
+
+        if missing is None:
+            assert completion_service.completion_can_proceed(readiness)
+            assert readiness.status == "ready"
+        else:
+            field = (
+                "learner_profile.first_name"
+                if missing == "first_name"
+                else "employer.reporting_scenario"
+            )
+
+            assert not readiness.is_ready
+            assert {
+                item.field for item in readiness.missing_fields
+            } == {field}
+
+    return course_id, actor_id, enrollment_id
 
 
 def stub_pdf_storage(monkeypatch):
@@ -518,6 +617,73 @@ def test_completion_cancellation_rolls_back_database(
 
             assert after == before
             assert len(writes) == 1
+
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "missing", ["first_name", "reporting_scenario"]
+)
+def test_completion_readiness_denial_preserves_database(
+    pg_applicability_db,
+    monkeypatch,
+    missing,
+):
+    writes = stub_pdf_storage(monkeypatch)
+
+    async def scenario():
+        engine = create_async_engine(pg_applicability_db)
+        maker = async_sessionmaker(engine, expire_on_commit=False)
+
+        try:
+            _, _, enrollment_id = await make_enrollment(
+                maker, missing=missing
+            )
+
+            before = await read_completion_state(
+                maker, enrollment_id
+            )
+
+            assert before["status"] == "active"
+            assert before["completed_at"] is None
+            assert before["documents"] == []
+            assert before["obligation_count"] == 0
+
+            with pytest.raises(HTTPException) as caught:
+                await call_account_completion(
+                    maker, enrollment_id
+                )
+
+            error = caught.value
+
+            assert error.status_code == 409
+            assert error.detail["code"] == (
+                "completion.profile_incomplete"
+            )
+            assert error.detail["is_ready"] is False
+
+            if missing == "first_name":
+                expected_field = "learner_profile.first_name"
+                assert error.detail["reason"] == "learner_profile"
+            else:
+                expected_field = "employer.reporting_scenario"
+                assert error.detail["reason"] == "administrator_action"
+                assert error.detail["policy_unresolved"] is True
+
+            assert {
+                issue["field"]
+                for issue in error.detail["missing_fields"]
+            } == {expected_field}
+
+            after = await read_completion_state(
+                maker, enrollment_id
+            )
+
+            assert after == before
+            assert writes == []
 
         finally:
             await engine.dispose()

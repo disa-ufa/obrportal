@@ -6,6 +6,7 @@ import { GuestAuthActions } from "./GuestAuthActions";
 const PUBLIC_NAV_ITEMS = [
   { key: "home", label: "Главная" },
   { key: "catalog", label: "Программы" },
+  { key: "distant-teacher", label: "Дистанционный учитель" },
   { key: "organization-info", label: "О центре" },
   { key: "faq", label: "Помощь" },
 ];

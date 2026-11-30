@@ -95,6 +95,7 @@ def delete_admin_documents_for_enrollment(token: str, enrollment_id: str) -> Non
 
 
 def test_learner_can_complete_lesson_and_detail_returns_progress() -> None:
+    require_disposable_learner_database()
     admin_token = login(ADMIN_EMAIL, ADMIN_PASSWORD)
     learner = register_learner(prefix="lesson-progress")
     learner_token = login(learner["email"], learner["password"])
@@ -105,6 +106,7 @@ def test_learner_can_complete_lesson_and_detail_returns_progress() -> None:
     enrollment_id: str | None = None
 
     try:
+        prepare_completion_fixture(admin_token, learner_token, course_id)
         enrollment = enroll_learner_to_course(learner_token, course_id)
         enrollment_id = str(enrollment["enrollment_id"])
         assert enrollment["status"] == "assigned"
@@ -145,6 +147,7 @@ def test_learner_can_complete_lesson_and_detail_returns_progress() -> None:
             learner_token,
             enrollment_id,
         )
+        assert_completion_fixture_ready(learner_token, enrollment_id)
         assert started["started_at"] is not None
 
         status, detail_after = request_json(
@@ -265,13 +268,12 @@ def test_learner_can_complete_lesson_and_detail_returns_progress() -> None:
         assert download_response.content.startswith(b"%PDF")
         assert len(download_response.content) > 100
     finally:
-        if enrollment_id is not None:
-            delete_admin_documents_for_enrollment(admin_token, enrollment_id)
-            delete_admin_enrollment(admin_token, enrollment_id)
-        delete_admin_course(admin_token, course_id)
+        # Preserve synthetic history until database teardown.
+        pass
 
 
 def test_lesson_auto_completion_rejects_repeat_mutation() -> None:
+    require_disposable_learner_database()
     admin_token = login(ADMIN_EMAIL, ADMIN_PASSWORD)
     learner = register_learner(prefix="lesson-progress-repeat")
     learner_token = login(learner["email"], learner["password"])
@@ -282,10 +284,12 @@ def test_lesson_auto_completion_rejects_repeat_mutation() -> None:
     enrollment_id: str | None = None
 
     try:
+        prepare_completion_fixture(admin_token, learner_token, course_id)
         enrollment = enroll_learner_to_course(learner_token, course_id)
         enrollment_id = str(enrollment["enrollment_id"])
 
         start_learner_course(learner_token, enrollment_id)
+        assert_completion_fixture_ready(learner_token, enrollment_id)
 
         status, first_detail = request_json(
             "POST",
@@ -319,13 +323,12 @@ def test_lesson_auto_completion_rejects_repeat_mutation() -> None:
         assert second_lesson["is_completed"] is True
         assert second_lesson["completed_at"] == first_completed_at
     finally:
-        if enrollment_id is not None:
-            delete_admin_documents_for_enrollment(admin_token, enrollment_id)
-            delete_admin_enrollment(admin_token, enrollment_id)
-        delete_admin_course(admin_token, course_id)
+        # Preserve synthetic history until database teardown.
+        pass
 
 
 def test_lesson_complete_rejects_foreign_enrollment_foreign_lesson_and_guest() -> None:
+    require_disposable_learner_database()
     admin_token = login(ADMIN_EMAIL, ADMIN_PASSWORD)
     owner = register_learner(prefix="lesson-progress-owner")
     stranger = register_learner(prefix="lesson-progress-stranger")
@@ -368,13 +371,12 @@ def test_lesson_complete_rejects_foreign_enrollment_foreign_lesson_and_guest() -
         )
         assert status == 401
     finally:
-        if enrollment_id is not None:
-            delete_admin_enrollment(admin_token, enrollment_id)
-        delete_admin_course(admin_token, first_course_id)
-        delete_admin_course(admin_token, second_course_id)
+        # Preserve synthetic history until database teardown.
+        pass
 
 
 def test_course_completion_requires_required_lessons() -> None:
+    require_disposable_learner_database()
     admin_token = login(ADMIN_EMAIL, ADMIN_PASSWORD)
     learner = register_learner(prefix="lesson-progress-required")
     learner_token = login(learner["email"], learner["password"])
@@ -410,12 +412,12 @@ def test_course_completion_requires_required_lessons() -> None:
         assert detail["required_lessons_total"] == 1
         assert detail["required_lessons_completed"] == 0
     finally:
-        if enrollment_id is not None:
-            delete_admin_enrollment(admin_token, enrollment_id)
-        delete_admin_course(admin_token, course_id)
+        # Preserve synthetic history until database teardown.
+        pass
 
 
 def test_lesson_complete_rejects_completed_course() -> None:
+    require_disposable_learner_database()
     admin_token = login(ADMIN_EMAIL, ADMIN_PASSWORD)
     learner = register_learner(prefix="lesson-progress-completed")
     learner_token = login(learner["email"], learner["password"])
@@ -426,10 +428,12 @@ def test_lesson_complete_rejects_completed_course() -> None:
     enrollment_id: str | None = None
 
     try:
+        prepare_completion_fixture(admin_token, learner_token, course_id)
         enrollment = enroll_learner_to_course(learner_token, course_id)
         enrollment_id = str(enrollment["enrollment_id"])
 
         start_learner_course(learner_token, enrollment_id)
+        assert_completion_fixture_ready(learner_token, enrollment_id)
 
         status, detail_after_lesson = request_json(
             "POST",
@@ -449,13 +453,12 @@ def test_lesson_complete_rejects_completed_course() -> None:
         assert status == 400
         assert payload["detail"] == "Completed course cannot be changed"
     finally:
-        if enrollment_id is not None:
-            delete_admin_documents_for_enrollment(admin_token, enrollment_id)
-            delete_admin_enrollment(admin_token, enrollment_id)
-        delete_admin_course(admin_token, course_id)
+        # Preserve synthetic history until database teardown.
+        pass
 
 
 def test_course_completion_falls_back_to_all_active_lessons_when_none_are_required() -> None:
+    require_disposable_learner_database()
     admin_token = login(
         ADMIN_EMAIL,
         ADMIN_PASSWORD,
@@ -508,6 +511,7 @@ def test_course_completion_falls_back_to_all_active_lessons_when_none_are_requir
             second_lesson["id"]
         )
 
+        prepare_completion_fixture(admin_token, learner_token, course_id)
         enrollment = enroll_learner_to_course(
             learner_token,
             course_id,
@@ -534,6 +538,7 @@ def test_course_completion_falls_back_to_all_active_lessons_when_none_are_requir
         assert detail["required_progress_percent"] == 0
 
         start_learner_course(learner_token, enrollment_id)
+        assert_completion_fixture_ready(learner_token, enrollment_id)
 
         status, payload = request_json(
             "POST",
@@ -594,23 +599,11 @@ def test_course_completion_falls_back_to_all_active_lessons_when_none_are_requir
         assert detail["completed_at"] is not None
 
     finally:
-        if enrollment_id is not None:
-            delete_admin_documents_for_enrollment(
-                admin_token,
-                enrollment_id,
-            )
-
-            delete_admin_enrollment(
-                admin_token,
-                enrollment_id,
-            )
-
-        delete_admin_course(
-            admin_token,
-            course_id,
-        )
+        # Preserve synthetic history until database teardown.
+        pass
 
 def test_course_auto_completion_ignores_incomplete_optional_lesson() -> None:
+    require_disposable_learner_database()
     admin_token = login(
         ADMIN_EMAIL,
         ADMIN_PASSWORD,
@@ -663,6 +656,7 @@ def test_course_auto_completion_ignores_incomplete_optional_lesson() -> None:
             optional_lesson["id"]
         )
 
+        prepare_completion_fixture(admin_token, learner_token, course_id)
         enrollment = enroll_learner_to_course(
             learner_token,
             course_id,
@@ -676,6 +670,7 @@ def test_course_auto_completion_ignores_incomplete_optional_lesson() -> None:
             learner_token,
             enrollment_id,
         )
+        assert_completion_fixture_ready(learner_token, enrollment_id)
 
         status, before = request_json(
             "GET",
@@ -772,18 +767,171 @@ def test_course_auto_completion_ignores_incomplete_optional_lesson() -> None:
         )
 
     finally:
-        if enrollment_id is not None:
-            delete_admin_documents_for_enrollment(
-                admin_token,
-                enrollment_id,
-            )
+        # Preserve synthetic history until database teardown.
+        pass
 
-            delete_admin_enrollment(
-                admin_token,
-                enrollment_id,
-            )
 
-        delete_admin_course(
-            admin_token,
-            course_id,
-        )
+def require_disposable_learner_database():
+
+    import asyncio
+    import os
+    import re
+
+    from sqlalchemy import text
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from app.core.config import settings
+
+    marker = os.environ.get("UNIFY_LEARNER_TEST_DB_MARKER", "")
+    url = make_url(str(settings.database_url))
+
+    assert re.fullmatch(
+        r"OBRPORTAL_UNIFY_ACCOUNT_SYNTHETIC_ONLY_[0-9a-f]{12}_unify_account_0[1-6]",
+        marker
+    )
+
+    assert url.host == "127.0.0.1"
+    assert url.port == 5432
+    assert url.username == "obrtest"
+    assert re.fullmatch(r"unify_account_0[1-6]", url.database)
+    assert marker.endswith("_" + url.database)
+
+    assert set(os.listdir("/sys/class/net")) == {"lo"}
+    assert os.environ["TEST_BASE_URL"] == "http://127.0.0.1:8000"
+
+    assert settings.production_exports_enabled is False
+    assert settings.local_mintrud_xml_export_enabled is False
+    assert settings.mintrud_production_read_enabled is False
+
+    async def verify():
+
+        engine = create_async_engine(str(settings.database_url))
+
+        try:
+
+            async with engine.connect() as connection:
+
+                await connection.execute(
+                    text("SET TRANSACTION READ ONLY")
+                )
+
+                row = (
+                    await connection.execute(text(
+                        "SELECT current_database() AS db, "
+                        "current_user AS role, "
+                        "host(inet_server_addr()) AS host, "
+                        "current_setting('server_version_num') AS version, "
+                        "shobj_description(oid,'pg_database') AS marker "
+                        "FROM pg_database "
+                        "WHERE datname=current_database()"
+                    ))
+                ).mappings().one()
+
+                assert dict(row) == {
+                    "db": url.database,
+                    "role": "obrtest",
+                    "host": "127.0.0.1",
+                    "version": "160013",
+                    "marker": marker,
+                }
+
+                await connection.rollback()
+
+        finally:
+            await engine.dispose()
+
+    asyncio.run(verify())
+
+
+def prepare_completion_fixture(admin_token, learner_token, course_id):
+
+    require_disposable_learner_database()
+
+    status, course = request_json(
+        "PATCH",
+        f"/api/v1/admin/courses/{course_id}",
+        {
+            "mintrud_requirement_mode": "not_required",
+            "frdo_requirement_mode": "not_required",
+        },
+        token=admin_token,
+    )
+
+    assert status == 200, course
+    assert course["mintrud_requirement_mode"] == "not_required"
+    assert course["frdo_requirement_mode"] == "not_required"
+
+    status, profile = request_json(
+        "PATCH",
+        "/api/v1/account/profile",
+        {
+            "last_name": "Synthetic",
+            "first_name": "Learner",
+            "middle_name": "Test",
+            "birth_date": "1990-01-02",
+            "sex": "male",
+            "citizenship_country_code": "643",
+        },
+        token=learner_token,
+    )
+
+    assert status == 200, profile
+    assert profile["last_name"] == "Synthetic"
+    assert profile["first_name"] == "Learner"
+
+
+def assert_completion_fixture_ready(learner_token, enrollment_id):
+
+    status, readiness = request_json(
+        "GET",
+        f"/api/v1/account/courses/{enrollment_id}/completion-readiness",
+        token=learner_token,
+    )
+
+    assert status == 200, readiness
+    assert readiness["status"] == "ready", readiness
+    assert readiness["is_ready"] is True, readiness
+    assert readiness["policy_unresolved"] is False, readiness
+
+
+def assert_protected_training_history(
+    admin_token, learner_token, enrollment_id
+):
+
+    require_disposable_learner_database()
+
+    path = f"/api/v1/account/courses/{enrollment_id}"
+
+    status, before = request_json(
+        "GET", path, token=learner_token
+    )
+
+    assert status == 200
+    assert before["started_at"] is not None
+
+    status, rejected = request_json(
+        "DELETE",
+        f"/api/v1/admin/enrollments/{enrollment_id}",
+        token=admin_token,
+    )
+
+    assert status == 409, rejected
+    assert isinstance(rejected, dict)
+    assert rejected.get("detail")
+
+    status, after = request_json(
+        "GET", path, token=learner_token
+    )
+
+    assert status == 200
+
+    for key in (
+        "enrollment_id",
+        "status",
+        "started_at",
+        "completed_at",
+        "lessons_completed",
+        "required_lessons_completed",
+        "modules",
+    ):
+        assert before[key] == after[key], key

@@ -15,10 +15,12 @@ export const PUBLIC_ROUTE_MAP = {
   register: "/register",
   "set-password": "/set-password",
   account: "/account",
+  "distant-teacher": "/distant-teacher",
 };
 
 export function getPublicPageFromPathname(pathname) {
   if (pathname === "/") return "home";
+  if (pathname === "/distant-teacher" || pathname.startsWith("/distant-teacher/")) return "distant-teacher";
   if (pathname === "/catalog" || pathname === "/programs") return "catalog";
   if (pathname.startsWith("/courses/")) return "course-detail";
   if (pathname === "/organization-info") return "organization-info";
@@ -51,6 +53,13 @@ export function ensureMetaDescriptionTag() {
 }
 
 export function buildPublicMeta(pathname) {
+  if (pathname === "/distant-teacher" || pathname.startsWith("/distant-teacher/")) {
+    return {
+      title: "Дистанционный учитель — ОбрПортал",
+      description: "Республиканский конкурс. Подача заявок пока недоступна.",
+    };
+  }
+
   if (pathname === "/") {
     return {
       title: "ОбрПортал — Единый образовательный портал",
@@ -197,6 +206,12 @@ export function buildPublicMeta(pathname) {
 }
 
 export const PUBLIC_ROUTE_META_DIAGNOSTIC_CASES = [
+  { pathname: "/distant-teacher", expectedPage: "distant-teacher", expectedTitle: "Дистанционный учитель — ОбрПортал" },
+  { pathname: "/distant-teacher/about", expectedPage: "distant-teacher", expectedTitle: "Дистанционный учитель — ОбрПортал" },
+  { pathname: "/distant-teacher/rules", expectedPage: "distant-teacher", expectedTitle: "Дистанционный учитель — ОбрПортал" },
+  { pathname: "/distant-teacher/participant", expectedPage: "distant-teacher", expectedTitle: "Дистанционный учитель — ОбрПортал" },
+  { pathname: "/distant-teacher/expert", expectedPage: "distant-teacher", expectedTitle: "Дистанционный учитель — ОбрПортал" },
+  { pathname: "/distant-teacher/committee", expectedPage: "distant-teacher", expectedTitle: "Дистанционный учитель — ОбрПортал" },
   { pathname: "/", expectedPage: "home", expectedTitle: "ОбрПортал — Единый образовательный портал" },
   { pathname: "/catalog", expectedPage: "catalog", expectedTitle: "Каталог программ — ОбрПортал" },
   { pathname: "/courses/__missing_routes_meta_course__", expectedPage: "course-detail", expectedTitle: "Карточка курса — ОбрПортал" },

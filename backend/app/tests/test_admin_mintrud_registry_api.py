@@ -460,7 +460,64 @@ def cleanup_mintrud_fixtures(
         )
 
         async with session_factory() as session:
+            from sqlalchemy import text
+            from app.models.registry_applicability import (
+                RegistryApplicabilityRecord,
+                RegistryApplicabilityEvent,
+            )
+
+            marker = os.environ.get("UNIFY_MINTRUD_DISPOSABLE_MARKER", "")
+            identity = (await session.execute(text(
+                "SELECT current_database(), current_user, "
+                "host(inet_server_addr()), "
+                "shobj_description(oid, 'pg_database') "
+                "FROM pg_database WHERE datname = current_database()"
+            ))).one()
+            if (
+                identity[0] != "unify_account_02"
+                or identity[1] != "obrtest"
+                or identity[2] != "127.0.0.1"
+                or not marker.startswith(
+                    "OBRPORTAL_UNIFY_ACCOUNT_SYNTHETIC_ONLY_"
+                )
+                or not marker.endswith("_unify_account_02")
+                or identity[3] != marker
+            ):
+                raise RuntimeError("MINTRUD_CLEANUP_DISPOSABLE_DB_REQUIRED")
+
             for fixture in fixtures:
+                enrollment_id = fixture["enrollment_id"]
+                applicability = await session.scalar(
+                    select(RegistryApplicabilityRecord.id).where(
+                        RegistryApplicabilityRecord.enrollment_id
+                        == enrollment_id
+                    ).limit(1)
+                )
+                event = await session.scalar(
+                    select(RegistryApplicabilityEvent.id).where(
+                        RegistryApplicabilityEvent.enrollment_id
+                        == enrollment_id
+                    ).limit(1)
+                )
+                if applicability is not None or event is not None:
+                    enrollment = await session.get(Enrollment, enrollment_id)
+                    user = await session.get(User, fixture["user_id"])
+                    course = await session.get(Course, fixture["course_id"])
+                    email = fixture["email"]
+                    if (
+                        enrollment is None or user is None or course is None
+                        or str(enrollment.user_id) != str(user.id)
+                        or str(enrollment.course_id) != str(course.id)
+                        or user.email != email
+                        or not email.startswith("mintrud-api-")
+                        or not email.endswith("@example.test")
+                        or course.slug != email.split("@", 1)[0]
+                    ):
+                        raise RuntimeError("MINTRUD_FIXTURE_IDENTITY_INVALID")
+                    # Keep the complete graph and its append-only evidence.
+                    # The isolated database is disposed by the runner.
+                    continue
+
                 await session.execute(
                     delete(
                         AuditEvent
@@ -1648,6 +1705,250 @@ def test_mintrud_admin_approval_state_machine() -> None:
             + "/approve"
         )
 
+        from sqlalchemy import text
+        from sqlalchemy.engine import make_url
+        from uuid import UUID
+
+        from app.services.registry_applicability_db_inputs import load_current_registry_applicability_inputs
+        from app.services.registry_applicability_writer import persist_registry_applicability
+
+        async def legacy_fixture_state(fixture, prepare=False):
+            marker = os.environ.get(
+                "UNIFY_MINTRUD_DISPOSABLE_MARKER", ""
+            )
+
+            url = make_url(str(settings.database_url))
+
+            if (
+                url.host != "127.0.0.1"
+                or url.database != "unify_account_02"
+                or url.username != "obrtest"
+                or not marker.startswith(
+                    "OBRPORTAL_UNIFY_ACCOUNT_SYNTHETIC_ONLY_"
+                )
+                or not marker.endswith("_unify_account_02")
+            ):
+                raise RuntimeError(
+                    "LEGACY_SCENARIO_DISPOSABLE_DB_REQUIRED"
+                )
+
+            engine = create_async_engine(url)
+
+            try:
+                maker = async_sessionmaker(
+                    engine, expire_on_commit=False
+                )
+
+                async with maker() as session:
+                    identity = (await session.execute(text(
+                        "SELECT current_database(), current_user, "
+                        "host(inet_server_addr()), "
+                        "shobj_description(oid,'pg_database') "
+                        "FROM pg_database "
+                        "WHERE datname=current_database()"
+                    ))).one()
+
+                    if tuple(identity) != (
+                        "unify_account_02",
+                        "obrtest",
+                        "127.0.0.1",
+                        marker,
+                    ):
+                        raise RuntimeError(
+                            "LEGACY_SCENARIO_DB_IDENTITY_INVALID"
+                        )
+
+                    obligation = await session.get(
+                        RegistryObligation,
+                        fixture["obligation_id"],
+                    )
+
+                    enrollment = await session.get(
+                        Enrollment,
+                        fixture["enrollment_id"],
+                    )
+
+                    user = await session.get(
+                        User, fixture["user_id"]
+                    )
+
+                    course = await session.get(
+                        Course, fixture["course_id"]
+                    )
+
+                    email = fixture["email"]
+
+                    if (
+                        obligation is None
+                        or enrollment is None
+                        or user is None
+                        or course is None
+                        or obligation.registry != "mintrud"
+                        or obligation.enrollment_id != enrollment.id
+                        or enrollment.user_id != user.id
+                        or enrollment.course_id != course.id
+                        or user.email != email
+                        or not email.startswith("mintrud-api-")
+                        or not email.endswith("@example.test")
+                        or course.slug != email.split("@", 1)[0]
+                    ):
+                        raise RuntimeError(
+                            "LEGACY_SYNTHETIC_FIXTURE_INVALID"
+                        )
+
+                    params = {
+                        "oid": fixture["obligation_id"],
+                        "eid": fixture["enrollment_id"],
+                    }
+
+                    async def rows(sql):
+                        result = await session.execute(
+                            text(sql), params
+                        )
+                        return [
+                            json.loads(value)
+                            if isinstance(value, str)
+                            else value
+                            for value in result.scalars().all()
+                        ]
+
+                    async def snapshot():
+                        obligations = await rows(
+                            "SELECT to_jsonb(t) "
+                            "FROM registry_obligations t "
+                            "WHERE t.id=:oid"
+                        )
+
+                        assert len(obligations) == 1
+
+                        return {
+                            "obligation": obligations[0],
+                            "decisions": await rows(
+                                "SELECT to_jsonb(t) "
+                                "FROM registry_applicability t "
+                                "WHERE t.enrollment_id=:eid "
+                                "ORDER BY t.id"
+                            ),
+                            "events": await rows(
+                                "SELECT to_jsonb(t) "
+                                "FROM registry_applicability_events t "
+                                "WHERE t.enrollment_id=:eid "
+                                "ORDER BY t.id"
+                            ),
+                            "audit": await rows(
+                                "SELECT to_jsonb(t) "
+                                "FROM audit_events t "
+                                "WHERE t.entity_type="
+                                "'registry_obligation' "
+                                "AND t.entity_id=:oid "
+                                "ORDER BY t.id"
+                            ),
+                            "batch_items": await rows(
+                                "SELECT to_jsonb(t) "
+                                "FROM registry_submission_batch_items t "
+                                "WHERE t.obligation_id=:oid "
+                                "ORDER BY t.id"
+                            ),
+                        }
+
+                    before = await snapshot()
+
+                    if prepare:
+                        # Reuse the established recovery-test contract:
+                        # calculate and persist the real decision first.
+                        assert obligation.status == "needs_approval"
+                        assert before["decisions"] == []
+                        assert before["events"] == []
+                        assert before["batch_items"] == []
+                        assert obligation.approval_event_id is None
+
+                        current = (
+                            await load_current_registry_applicability_inputs(
+                                session=session,
+                                obligation=obligation,
+                            )
+                        )
+
+                        assert current.evaluation.status == "required"
+
+                        await persist_registry_applicability(
+                            session=session,
+                            enrollment_id=obligation.enrollment_id,
+                            evaluation=current.evaluation,
+                            input_fingerprint=current.fingerprint,
+                        )
+
+                        # Synthetic historical status only.
+                        # Do not manufacture an approval snapshot or event.
+                        obligation.status = "approved"
+
+                        await session.flush()
+                        await session.commit()
+
+                        return await snapshot()
+
+                    await session.rollback()
+                    return before
+
+            finally:
+                await engine.dispose()
+
+        # Negative case: historical approval without a stored decision.
+
+        protected_before = asyncio.run(
+            legacy_fixture_state(already_approved)
+        )
+
+        assert protected_before["obligation"]["status"] == "approved"
+        assert protected_before["decisions"] == []
+        assert protected_before["events"] == []
+        assert protected_before["batch_items"] == []
+
+        denied_status, denied_response = request_json(
+            "POST", approved_path, token=admin_token
+        )
+
+        assert denied_status == 409, denied_response
+        assert (
+            denied_response["detail"]["code"]
+            == "registry.applicability_missing"
+        )
+
+        protected_after = asyncio.run(
+            legacy_fixture_state(already_approved)
+        )
+
+        assert protected_after == protected_before
+
+        # Positive case: independently created synthetic obligation,
+        # with an actual stored applicability decision.
+
+        lawful_fixture = create_mintrud_fixture(
+            with_context=True,
+            obligation_status="needs_approval",
+        )
+
+        fixtures.append(lawful_fixture)
+
+        lawful_before = asyncio.run(
+            legacy_fixture_state(lawful_fixture, prepare=True)
+        )
+
+        assert lawful_before["obligation"]["status"] == "approved"
+        assert lawful_before["obligation"]["approval_event_id"] is None
+        assert len(lawful_before["decisions"]) == 1
+        assert lawful_before["decisions"][0]["registry"] == "mintrud"
+        assert lawful_before["decisions"][0]["decision"] == "required"
+        assert lawful_before["decisions"][0]["source"] == "auto"
+        assert len(lawful_before["events"]) >= 1
+        assert lawful_before["batch_items"] == []
+
+        approved_path = (
+            "/api/v1/admin/mintrud/obligations/"
+            + lawful_fixture["obligation_id"]
+            + "/approve"
+        )
+
         status_code, legacy_reapproved = (
             request_json(
                 "POST",
@@ -1674,6 +1975,26 @@ def test_mintrud_admin_approval_state_machine() -> None:
             is not None
         )
 
+        lawful_approved = asyncio.run(
+            legacy_fixture_state(lawful_fixture)
+        )
+
+        approval_event = (
+            lawful_approved["obligation"]["approval_event_id"]
+        )
+
+        assert approval_event is not None
+        assert UUID(approval_event).version == 4
+        assert lawful_approved["obligation"]["status"] == "approved"
+        assert lawful_approved["obligation"]["approval_snapshot_json"] is not None
+        assert len(lawful_approved["obligation"]["approval_fingerprint"]) == 64
+        assert lawful_approved["obligation"]["approval_invalidated_at"] is None
+        assert any(
+            item["action"] == "admin.mintrud_obligation_approved"
+            for item in lawful_approved["audit"]
+        )
+        assert lawful_approved["batch_items"] == []
+
         status_code, lifecycle_guard = (
             request_json(
                 "POST",
@@ -1687,6 +2008,12 @@ def test_mintrud_admin_approval_state_machine() -> None:
             lifecycle_guard,
             dict,
         )
+
+        lawful_after_repeat = asyncio.run(
+            legacy_fixture_state(lawful_fixture)
+        )
+
+        assert lawful_after_repeat == lawful_approved
 
         missing_path = (
             "/api/v1/admin/"

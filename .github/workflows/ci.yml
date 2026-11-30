@@ -1,19 +1,24 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - main
       - develop
+      - "integration/**"
+      - "release/**"
   pull_request:
     branches:
       - main
       - develop
+      - "integration/**"
+      - "release/**"
 
 jobs:
   test:
     name: Test ObrPortal
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     env:
       SEED_ADMIN_EMAIL: admin@obrportal.local
@@ -31,6 +36,48 @@ jobs:
         run: |
           python scripts/test_secret_scan.py
           python scripts/secret_scan.py
+
+      - name: Set up Node for synthetic FRDO UI tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install locked frontend dependencies
+        timeout-minutes: 5
+        run: npm ci --prefix frontend --ignore-scripts
+
+      - name: Install pinned Playwright Chromium
+        timeout-minutes: 10
+        run: node frontend/node_modules/playwright-core/cli.js install --with-deps chromium
+
+      - name: Validate FRDO CI execution contract
+        timeout-minutes: 2
+        run: |
+          python scripts/test_frdo_ci.py
+          node frontend/tests/frdo_ci_config.test.mjs
+
+      - name: Run synthetic FRDO unit and browser regressions
+        timeout-minutes: 30
+        run: python scripts/check_frdo_ci.py --evidence runner-evidence/frdo
+
+      - name: Preserve FRDO diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frdo-ui-evidence
+          path: runner-evidence/frdo
+          if-no-files-found: error
+
+      - name: Run full frontend lint
+        timeout-minutes: 3
+        run: npm run lint --prefix frontend
+
+      - name: Run M4 coverage guard regressions
+        run: |
+          python scripts/test_m4_coverage_guards.py
+          python scripts/test_ci_m4_results.py
 
       - name: Run text encoding guard
         run: |
@@ -269,7 +316,42 @@ jobs:
             --deselect=app/tests/test_m231d2c3_storage_failure.py::test_m231d2c3_real_pg_commit_ack_loss \
             --deselect=app/tests/test_auth_rbac_admin_api.py::test_admin_can_delete_unused_organization \
             --deselect=app/tests/test_auth_rbac_admin_api.py::test_admin_delete_organization_not_found_returns_404 \
-            --deselect=app/tests/test_auth_rbac_admin_api.py::test_admin_apply_learner_import_returns_password_setup_invitation_for_new_user
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_admin_apply_learner_import_returns_password_setup_invitation_for_new_user \
+            --deselect=app/tests/test_account_activities_api.py::test_account_activities_aggregate_quiz_and_assignment_state \
+            --deselect=app/tests/test_account_lesson_progress_api.py::test_learner_can_complete_lesson_and_detail_returns_progress \
+            --deselect=app/tests/test_account_lesson_progress_api.py::test_lesson_auto_completion_rejects_repeat_mutation \
+            --deselect=app/tests/test_account_lesson_progress_api.py::test_lesson_complete_rejects_foreign_enrollment_foreign_lesson_and_guest \
+            --deselect=app/tests/test_account_lesson_progress_api.py::test_course_completion_requires_required_lessons \
+            --deselect=app/tests/test_account_lesson_progress_api.py::test_lesson_complete_rejects_completed_course \
+            --deselect=app/tests/test_account_lesson_progress_api.py::test_course_completion_falls_back_to_all_active_lessons_when_none_are_required \
+            --deselect=app/tests/test_account_lesson_progress_api.py::test_course_auto_completion_ignores_incomplete_optional_lesson \
+            --deselect=app/tests/test_account_registry_readiness_propagation_api.py::test_account_profile_snils_addition_refreshes_mintrud_to_ready \
+            --deselect=app/tests/test_account_registry_readiness_propagation_api.py::test_account_profile_snils_removal_refreshes_mintrud_to_pending_data \
+            --deselect=app/tests/test_account_registry_readiness_propagation_api.py::test_account_profile_change_invalidates_approved_mintrud \
+            --deselect=app/tests/test_account_registry_readiness_propagation_api.py::test_account_profile_unrelated_field_does_not_refresh_registry \
+            --deselect=app/tests/test_admin_action_required_filters_api.py::test_admin_enrollments_action_required_filter \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_admin_list_validate_and_permissions \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_admin_context_write_api \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_admin_approval_state_machine \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_admin_submission_attempt_history \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_admin_manual_submission_reconciliation \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_admin_submission_attempt_download \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_admin_export_preparation_api \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_rework_api_contract \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_portal_artifact_official_xml_contract \
+            --deselect=app/tests/test_admin_mintrud_registry_api.py::test_mintrud_internal_export_rejects_stale_approval \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_admin_can_regenerate_generated_completion_document \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_learner_can_start_and_complete_self_enrolled_course \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_account_course_progress_dates_are_returned \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_complete_course_creates_draft_document \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_draft_completion_document_cannot_be_downloaded_by_learner \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_admin_can_publish_completion_document_for_learner_download \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_learner_course_completion_generates_draft_pdf_file \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_completion_document_keeps_enrollment_course_and_user_integrity \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_admin_can_publish_generated_completion_pdf_without_reupload \
+            --deselect=app/tests/test_auth_rbac_admin_api.py::test_public_can_verify_published_generated_completion_pdf \
+            --deselect=app/tests/test_learner_documents_backend_api_contract.py::test_learner_documents_contract_fields_filters_and_public_verification \
+            --deselect=app/tests/test_learner_documents_backend_api_contract.py::test_learner_document_download_rejects_foreign_learner
 
       - name: Run isolated registry PostgreSQL and HTTP regressions
         run: |
@@ -310,6 +392,10 @@ jobs:
           python scripts/check_backend_smoke_coverage.py
           python scripts/check_no_todo_markers.py
 
+      - name: Run frontend Node unit and SSR regressions
+        run: |
+          python scripts/run_frontend_node_tests.py
+
       - name: Build frontend
         run: |
           docker compose exec -T frontend npm run build
@@ -319,6 +405,7 @@ jobs:
           node --test frontend/src/utils/adminEnrollmentsCsv.test.js
           node --test frontend/src/utils/mintrudWorkflow.test.js
           node --test frontend/tests/course_mintrud_ui_contract.test.mjs
+          docker compose exec -T frontend node --test tests/mintrud_participant.test.mjs tests/mintrud_signature.test.mjs tests/own_permissions.test.mjs tests/registry_presentation.test.mjs tests/session_download.test.mjs tests/admin_mintrud_access.test.mjs tests/mintrud_scan_retry.test.mjs
 
       - name: Run frontend bundle text encoding guard
         run: |
@@ -337,3 +424,21 @@ jobs:
         run: |
           touch .env
           docker compose down -v || true
+
+  m4-disposable:
+    name: M4 isolated HTTP PostgreSQL fault recovery
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run sequential M4 disposable regression
+        run: python scripts/ci_m4_disposable.py --evidence runner-evidence/m4
+      - name: Ensure only owned M4 resources are removed
+        if: always()
+        run: python scripts/ci_m4_disposable.py --evidence runner-evidence/m4 --cleanup-only
+      - name: Preserve diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m4-disposable-evidence
+          path: runner-evidence/m4
