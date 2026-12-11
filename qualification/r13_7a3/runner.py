@@ -156,7 +156,7 @@ def run(subject):
     command(['docker', 'build', '-t', NONCE + '-subject', subject / 'backend'], timeout=1000)
     testdocker = root / 'Dockerfile'
     testdocker.write_text(f'''FROM {NONCE}-subject
-RUN apt-get update && apt-get install -y --no-install-recommends clamav clamav-freshclam poppler-utils ffmpeg libreoffice-writer && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends clamav clamav-freshclam poppler-utils qpdf ffmpeg libreoffice-writer && rm -rf /var/lib/apt/lists/*
 RUN pip install aiosmtpd==1.4.6 olefile==0.47 defusedxml==0.7.1
 COPY smtp.crt /usr/local/share/ca-certificates/r137-synthetic.crt
 RUN update-ca-certificates
@@ -164,7 +164,7 @@ RUN update-ca-certificates
     command(['docker', 'build', '-t', NONCE + '-test', '-f', testdocker, root], timeout=900)
     image = NONCE + '-test'
     package_info = command(['docker', 'run', '--rm', '--network', 'none', '-e', 'PYTHONPATH=/app:/app/material_worker', '--label', 'obr.r137=' + NONCE, image,
-                            'sh', '-ec', 'python -c "import olefile, defusedxml, package_processing"; python -m pip freeze; dpkg-query -W clamav clamav-freshclam libreoffice-writer poppler-utils ffmpeg; clamscan --version']).stdout
+                            'sh', '-ec', 'for tool in clamscan freshclam qpdf pdftoppm ffmpeg ffprobe soffice libreoffice; do command -v "$tool"; done; python -c "import olefile, defusedxml, package_processing"; python -m pip freeze; dpkg-query -W clamav clamav-freshclam libreoffice-writer poppler-utils qpdf ffmpeg; clamscan --version']).stdout
     record('dependencies', {'installed_versions': package_info.splitlines(),
         'images': {tag: json.loads(command(['docker', 'image', 'inspect', tag]).stdout)[0]['Id']
                    for tag in [NONCE + '-subject', image, 'postgres:16-alpine', 'redis:7-alpine']}})

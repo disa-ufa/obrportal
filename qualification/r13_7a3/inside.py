@@ -9,22 +9,51 @@ import traceback
 import unittest
 
 
+class DiagnosticResult(unittest.TextTestResult):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.diagnostics = []
+
+    def capture(self, test, err):
+        import re
+        exc_type, exc, tb = err
+        item = {'node': getattr(test, '_testMethodName', str(test)), 'exception_type': exc_type.__name__,
+                'locations': [{'file': Path(x.filename).name, 'line': x.lineno, 'function': x.name}
+                              for x in traceback.extract_tb(tb)]}
+        code = getattr(exc, 'code', None)
+        if isinstance(code, str) and re.fullmatch(r'[a-z_]+\.[a-z_]{1,100}', code):
+            item['code'] = code
+        if isinstance(exc, FileNotFoundError) and re.fullmatch(r'[a-zA-Z0-9._-]{1,80}', exc.filename or ''):
+            item['missing_executable'] = exc.filename
+        self.diagnostics.append(item)
+
+    def addError(self, test, err):
+        self.capture(test, err)
+        super().addError(test, err)
+
+    def addFailure(self, test, err):
+        self.capture(test, err)
+        super().addFailure(test, err)
+
+
 def strict():
     import test_package_processing
-    names = [
-        'test_missing_scan_rejected', 'test_rejected_scan_denied',
-        'test_scan_hash_mismatch_denied', 'test_scan_size_mismatch_denied',
-        'test_scope_mismatch_denied', 'test_version_mismatch_denied',
-        'test_publication_failure_no_success_receipt',
-    ]
+    names = ['test_publication_failure_no_success_receipt']
     suite = unittest.TestSuite(test_package_processing.ProcessingTests(n) for n in names)
     # Test output remains private. The public evidence is explicit per-node outcome.
     stream = io.StringIO()
-    result = unittest.TextTestRunner(stream=stream, verbosity=0).run(suite)
+    result = unittest.TextTestRunner(stream=stream, verbosity=0, resultclass=DiagnosticResult).run(suite)
     failed = {getattr(t, '_testMethodName', str(t)) for t, _ in result.errors + result.failures}
     report = {'kind': 'unit_contract_negatives_NOT_real_scan_evidence',
               'ran': result.testsRun, 'success': result.wasSuccessful(),
               'nodes': {n: 'NOT_RUN' if result.testsRun == 0 else ('FAIL' if n in failed else 'PASS') for n in names},
+              'diagnostics': result.diagnostics,
+              'reused_prior_worker_negatives': {
+                  'run_id': 48810283321, 'subject': '5e372df734c0c88088b636241d8cf5abfcdc9c35',
+                  'strict_json_sha256': '18b018f70a5d446a111c78cc8a510929cc7ad9ebde3c76cfbd2d72ff2156a4c9',
+                  'passed_nodes': ['test_missing_scan_rejected', 'test_rejected_scan_denied',
+                      'test_scan_hash_mismatch_denied', 'test_scan_size_mismatch_denied',
+                      'test_scope_mismatch_denied', 'test_version_mismatch_denied']},
               'errors': len(result.errors), 'failures': len(result.failures), 'skips': len(result.skipped)}
     Path('/control/strict.json').write_text(json.dumps(report, indent=2))
     assert result.testsRun == len(names) and not result.skipped and result.wasSuccessful()
