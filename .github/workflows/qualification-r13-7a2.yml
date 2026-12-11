@@ -1,0 +1,78 @@
+{
+  "name": "R13.7A.3 targeted qualification",
+  "on": {
+    "push": {
+      "branches": [
+        "codex/qualification-r13-7a2"
+      ],
+      "paths": [
+        ".github/workflows/qualification-r13-7a2.yml",
+        "qualification/r13_7a3/**"
+      ]
+    }
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "concurrency": {
+    "group": "qualification-r13-7a2",
+    "cancel-in-progress": false
+  },
+  "jobs": {
+    "targeted": {
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 60,
+      "steps": [
+        {
+          "name": "Checkout harness without credentials",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "persist-credentials": false,
+            "path": "harness",
+            "fetch-depth": 2
+          }
+        },
+        {
+          "name": "Checkout immutable main subject",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "ref": "5e372df734c0c88088b636241d8cf5abfcdc9c35",
+            "persist-credentials": false,
+            "path": "subject"
+          }
+        },
+        {
+          "name": "Validate source identity and scope",
+          "shell": "bash",
+          "run": "set -euo pipefail\ntest \"$(git -C subject rev-parse HEAD)\" = 5e372df734c0c88088b636241d8cf5abfcdc9c35\ntest \"$(git -C subject rev-parse HEAD^{tree})\" = fd72481d2be39f2151dcaf0bcc42816e25326b34\ntest \"$(git -C harness rev-parse HEAD^)\" = 5e372df734c0c88088b636241d8cf5abfcdc9c35\ngit -C harness diff --name-only HEAD^ HEAD | python3 -c 'import sys; p=sys.stdin.read().splitlines(); assert p and all(x==\".github/workflows/qualification-r13-7a2.yml\" or x.startswith(\"qualification/r13_7a3/\") for x in p)'\npython3 -c 'import ast,pathlib; [ast.parse(p.read_text()) for p in pathlib.Path(\"harness/qualification/r13_7a3\").glob(\"*.py\")]'\n"
+        },
+        {
+          "name": "Execute isolated targeted qualification",
+          "run": "python3 harness/qualification/r13_7a3/runner.py --subject subject --evidence evidence"
+        },
+        {
+          "name": "Verify subject stayed unchanged",
+          "if": "always()",
+          "run": "test -z \"$(git -C subject status --porcelain --untracked-files=all)\""
+        },
+        {
+          "name": "Bound and validate public evidence",
+          "if": "always()",
+          "run": "python3 harness/qualification/r13_7a3/runner.py --check-evidence evidence"
+        },
+        {
+          "name": "Upload sanitized evidence only",
+          "if": "always()",
+          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+          "with": {
+            "name": "r13-7a3-targeted-evidence",
+            "path": "evidence/*.json",
+            "if-no-files-found": "error",
+            "retention-days": 3,
+            "include-hidden-files": false
+          }
+        }
+      ]
+    }
+  }
+}
