@@ -427,7 +427,8 @@ def execute_tests(prefix, state, out):
             result = subprocess.run(prefix + ['exec', *extra, state['runner'], *argv], stdout=log, stderr=subprocess.STDOUT)
         if result.returncode: raise LifecycleError('M4 command failed; see ' + filename)
     for _ in range(60):
-        ready = subprocess.run(prefix + ['exec', state['pg'], 'pg_isready', '-U', 'm45'], capture_output=True)
+        # Wait for the final server, not the initdb temporary instance.
+        ready = subprocess.run(prefix + ['exec', state['pg'], 'sh', '-ec', 'test "$(cat /proc/1/comm)" = postgres && exec pg_isready -q -t 1 -h 127.0.0.1 -p 5432 -U m45 -d m45'], capture_output=True)
         if ready.returncode == 0: break
         time.sleep(1)
     else: raise LifecycleError('Own PostgreSQL readiness failed')
