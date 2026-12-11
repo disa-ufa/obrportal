@@ -102,26 +102,8 @@ def resolve_public_registration_client_identifier(
     except ValueError:
         return normalized_peer.casefold()
 
-    peer_is_trusted_proxy = (
-        peer_address.is_private
-        or peer_address.is_loopback
-        or peer_address.is_link_local
-    )
-
-    if peer_is_trusted_proxy and forwarded_for:
-        for candidate in forwarded_for.split(","):
-            normalized_candidate = candidate.strip()
-
-            if not normalized_candidate:
-                continue
-
-            try:
-                return ip_address(
-                    normalized_candidate
-                ).compressed
-            except ValueError:
-                continue
-
+    # The local gateway forwards caller-supplied forwarding headers unchanged.
+    # Use the transport peer until a sanitized, explicit proxy trust boundary exists.
     return peer_address.compressed
 
 def build_public_registration_rate_limit_key(
@@ -303,4 +285,10 @@ async def consume_password_setup_rate_limit(
         window_seconds=window_seconds,
         secret_key=secret_key,
         prefix=PASSWORD_SETUP_RATE_LIMIT_KEY_PREFIX,
+    )
+
+
+async def consume_password_reset_rate_limit(redis_client, **kwargs):
+    return await consume_public_registration_rate_limit(
+        redis_client, prefix="obrportal:password-reset:rate-limit", **kwargs,
     )

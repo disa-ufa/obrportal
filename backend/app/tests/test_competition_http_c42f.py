@@ -103,7 +103,7 @@ class HttpSmoke(unittest.IsolatedAsyncioTestCase):
         now=datetime.now(timezone.utc)
         self.store=NS(data=dict(applications=[],events=[],receipts=[]),fail_audit=False,
             roles={'u1','u2'}, members={'u1'},
-            users={uid:NS(id=uid,is_active=True,is_email_verified=True) for uid in ('u1','u2')},
+            users={uid:NS(id=uid,hashed_password="http-fixture-"+uid,is_active=True,is_email_verified=True) for uid in ('u1','u2')},
             contest=NS(id='contest',status='registration',applications_open_at=now-timedelta(days=1),
                 applications_close_at=now+timedelta(days=1)))
         app=FastAPI()
@@ -114,7 +114,7 @@ class HttpSmoke(unittest.IsolatedAsyncioTestCase):
         self.engine_patch=patch.object(AsyncEngine,'connect',side_effect=AssertionError('NO DATABASE IO'))
         self.engine_patch.start()
         self.path='/api/v1/competitions/distant-teacher/my-application'
-        self.headers={'Authorization':'Bearer '+create_access_token('u1'),'Idempotency-Key':'C42F-request-0001'}
+        self.headers={'Authorization':'Bearer '+create_access_token('u1',hashed_password=self.store.users['u1'].hashed_password),'Idempotency-Key':'C42F-request-0001'}
         self.gate=patch.object(writer,'WRITES_ENABLED',True); self.gate.start()
 
     async def asyncTearDown(self):
@@ -145,7 +145,7 @@ class HttpSmoke(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get(self.path,headers={'Authorization':'Bearer invalid'})).status_code,401)
         self.assertEqual((await self.put({'user_id':'u2'})).status_code,422)
         await self.put({'position':'Чужая анкета'})
-        headers={**self.headers,'Authorization':'Bearer '+create_access_token('u2')}
+        headers={**self.headers,'Authorization':'Bearer '+create_access_token('u2',hashed_password=self.store.users['u2'].hashed_password)}
         response=await self.client.get(self.path,headers=headers)
         self.assertEqual(response.status_code,403,response.text)
         self.assertNotIn('Чужая анкета',response.text)

@@ -15,6 +15,11 @@ class SecretScannerTests(unittest.TestCase):
     def findings(self, source, filename="app.py"):
         return scan.scan_python_assignments(scan.ROOT / filename, source)
 
+    def test_js_optional_property_reference_is_not_a_literal(self):
+        path = scan.ROOT / "frontend/src/fixture.js"
+        self.assertEqual(scan.scan_generic_assignment(path, "const token = owner?.accessToken;", 1), [])
+        self.assertTrue(scan.scan_generic_assignment(path, 'const token = "owner?.accessToken";', 1))
+
     def test_four_reported_bypasses(self):
         cases = [
             'password = "SecretValue987654321"',

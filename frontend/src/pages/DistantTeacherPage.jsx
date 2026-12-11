@@ -1,6 +1,17 @@
+import { useContext, useEffect, useState } from "react";
+import { CompetitionLandingContext } from "../components/layout/CompetitionLandingContext";
+import { PortalPrimaryNavigation } from "../components/layout/PublicShell";
+import { CompetitionBrandMark } from "../components/auth/CompetitionBrandMark";
+import { Phone, Building2, BookOpen, MapPin, HelpCircle } from "lucide-react";
 import { Link } from "react-router-dom";
+import {
+  HERO_TEXT as T,
+  competitionHero,
+  unavailableHero,
+  LOADING_HERO,
+} from "../api/competitionHero.mjs";
 import { userHasRole } from "../utils/adminState";
-import { FileText, ClipboardCheck, ShieldCheck, UserRound, UserRoundPlus, Laptop, CircleCheck, Download, Target, ChevronRight } from "lucide-react";
+import { FileText, ClipboardCheck, ShieldCheck, UserRound, UserRoundPlus, Laptop, CircleCheck, Download, Target, ChevronRight, CalendarDays, LogIn } from "lucide-react";
 import "./DistantTeacherLanding.css";
 
 // Published documents can be connected here once their official URLs are verified.
@@ -43,51 +54,406 @@ function HeroIllustration() {
   </svg>;
 }
 
-export function DistantTeacherPage({ user = null, isAdmin = false, initializingAuth = false, pilotSession = null }) {
+
+function useHeroConfiguration(pilotSession) {
+  const [hero, setHero] = useState(LOADING_HERO);
+
+  useEffect(() => {
+    if (pilotSession) return undefined;
+
+    let active = true;
+    let controller = null;
+    let snapshot = null;
+
+    function publish() {
+      if (!active || !snapshot) return;
+
+      const next = competitionHero(snapshot, Date.now());
+
+      setHero(previous =>
+        JSON.stringify(previous) === JSON.stringify(next)
+          ? previous : next
+      );
+    }
+
+    async function load() {
+      controller?.abort();
+
+      const current = new AbortController();
+      controller = current;
+
+      const timeout = setTimeout(
+        () => current.abort(), 10000
+      );
+
+      try {
+        const response = await fetch(
+          "/api/v1/competitions/distant-teacher/public-configuration",
+          {
+            method: "GET",
+            credentials: "omit",
+            cache: "no-store",
+            redirect: "error",
+            signal: current.signal,
+          }
+        );
+
+        if (!response.ok) {
+          throw new Error("Public configuration unavailable");
+        }
+
+        const data = await response.json();
+
+        if (active && controller === current) {
+          snapshot = data;
+          publish();
+        }
+      } catch {
+        if (active && controller === current) {
+          snapshot = null;
+
+          setHero(previous => ({
+            ...unavailableHero(),
+            synthetic: previous.synthetic,
+          }));
+        }
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    void load();
+
+    const poll = setInterval(
+      () => { void load(); }, 30000
+    );
+
+    const clock = setInterval(publish, 1000);
+
+    return () => {
+      active = false;
+      controller?.abort();
+      clearInterval(poll);
+      clearInterval(clock);
+    };
+
+  }, [pilotSession]);
+
+  return hero;
+}
+
+const COMPETITION_LOGIN = "/distant-teacher/login";
+
+const COMPETITION_REGISTER = "/distant-teacher/register";
+
+
+
+function CompetitionCabinetDestination({
+  user,
+  isAdmin,
+  workspaceMode,
+  workspaceAccess,
+}) {
+  if (!user) return COMPETITION_LOGIN;
+
+  const committee = workspaceMode
+    ? workspaceAccess?.can_manage === true
+    : Boolean(isAdmin);
+
+  const expert = workspaceMode
+    ? workspaceAccess?.can_assess === true
+    : userHasRole(user, "competition_expert");
+
+  if (committee) return "/distant-teacher/committee";
+  if (expert) return "/distant-teacher/expert";
+  return "/distant-teacher/participant";
+}
+
+function CompetitionLandingHeader({ props, registrationEnabled }) {
+  const { onPageChange } = useContext(CompetitionLandingContext);
+  const { user, initializingAuth } = props;
+
+  return (
+    <header className="dt-site-header">
+      <div className="dt-site-header-inner">
+        <a
+          className="dt-site-brand"
+          href="#dt-site-top"
+          aria-label="Главная страница конкурса"
+        >
+          <CompetitionBrandMark/>
+          <span>
+            <strong>Учитель дистанционного<br/>образования</strong>
+            <small>Республиканский конкурс</small>
+          </span>
+        </a>
+
+        <PortalPrimaryNavigation
+          currentPage="distant-teacher"
+          onPageChange={onPageChange}
+          className="dt-site-portal-nav"
+        />
+
+        <div className="dt-site-header-actions">
+          {initializingAuth ? (
+            <span className="dt-site-auth-loading" role="status">
+              Проверяем авторизацию…
+            </span>
+          ) : user ? (
+            <Link
+              className="dt-site-button dt-site-button-primary"
+              to={CompetitionCabinetDestination(props)}
+            >
+              <UserRound size={18} aria-hidden="true"/>
+              Личный кабинет
+            </Link>
+          ) : (
+            <>
+              <Link
+                className="dt-site-button dt-site-button-outline"
+                to={COMPETITION_LOGIN}
+              >
+                <LogIn size={18} aria-hidden="true"/>
+                Войти в кабинет
+              </Link>
+              {registrationEnabled && (
+                <Link
+                  className="dt-site-button dt-site-button-primary"
+                  to={COMPETITION_REGISTER}
+                >
+                  <UserRoundPlus size={18} aria-hidden="true"/>
+                  Зарегистрироваться
+                </Link>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      <PortalPrimaryNavigation
+        currentPage="distant-teacher"
+        onPageChange={onPageChange}
+        mobile
+      />
+    </header>
+  );
+}
+
+function CompetitionLandingFooter() {
+  return (
+    <footer
+      id="dt-site-contacts"
+      className="dt-site-footer"
+      aria-label="Организатор и контакты конкурса"
+    >
+      <div className="dt-site-footer-inner">
+        <div className="dt-site-organizer">
+          <Building2 size={32} aria-hidden="true"/>
+          <div>
+            <small>Организатор конкурса</small>
+            <strong>
+              Республиканский центр дистанционного образования (РЦДО)
+            </strong>
+            <a href="https://rcdo02.ru">
+              Официальный сайт организатора
+            </a>
+          </div>
+        </div>
+
+        <div className="dt-site-contact-links">
+          <a href="tel:+73472001017">
+            <Phone size={19} aria-hidden="true"/>
+            +7 (347) 200 10 17
+          </a>
+          <Link to="/contacts">
+            <HelpCircle size={19} aria-hidden="true"/>
+            Контакты и поддержка РЦДО
+          </Link>
+          <Link to="/privacy">
+            Политика конфиденциальности
+          </Link>
+        </div>
+
+        <div className="dt-site-platform">
+          <span>
+            Конкурс проводится на технической платформе
+          </span>
+          <span className="dt-site-platform-brand">
+            <BookOpen size={23} aria-hidden="true"/>
+            ОбрПортал
+          </span>
+        </div>
+      </div>
+    </footer>
+  );
+}
+
+export function DistantTeacherHero({
+  user = null,
+  isAdmin = false,
+  initializingAuth = false,
+  pilotSession = null,
+  workspaceMode = false,
+  workspaceAccess = null,
+  standaloneLanding = false,
+  registrationEnabled = true,
+}) {
+  const hero = useHeroConfiguration(pilotSession);
   const isSignedIn = Boolean(user);
-  const isExpert = isSignedIn && userHasRole(user, "competition_expert");
+  const isCommittee = isSignedIn && (
+    workspaceMode
+      ? workspaceAccess?.can_manage === true
+      : isAdmin
+  );
+
+  const isExpert = isSignedIn && (
+    workspaceMode
+      ? workspaceAccess?.can_assess === true
+      : userHasRole(user, "competition_expert")
+  );
   const participantPath = pilotSession ? "/distant-teacher/participant?demo=pilot-0" : "/distant-teacher/participant";
-  const destination = isAdmin ? "/distant-teacher/committee" : isExpert ? "/distant-teacher/expert" : participantPath;
+  const destination = isCommittee ? "/distant-teacher/committee" : isExpert ? "/distant-teacher/expert" : participantPath;
   const actionText = pilotSession
     ? "Открыть тестовую анкету"
-    : isAdmin ? "Перейти в раздел оргкомитета"
+    : isCommittee ? "Перейти в раздел оргкомитета"
     : isExpert ? "Перейти в кабинет эксперта"
     : "Перейти в раздел конкурсной заявки";
 
-  return <div className="dt-landing">
-    <section className="dt-landing-hero" aria-labelledby="dt-landing-title">
+  return <section className="dt-landing-hero" aria-labelledby="dt-landing-title">
       <svg className="dt-landing-waves" viewBox="0 0 1280 420" preserveAspectRatio="none" aria-hidden="true"><path d="M460 420 C680 380 700 225 890 290 S1120 -30 1280 40 V420Z" fill="#b4d9ff" opacity=".45"/><path d="M380 420 C660 335 720 190 935 274 S1160 272 1280 170 V420Z" fill="#b3d9ff" opacity=".35"/></svg>
       <div className="dt-landing-copy">
-        <span className="dt-landing-eyebrow"><span/>РЕСПУБЛИКАНСКИЙ КОНКУРС</span>
-        <h1 id="dt-landing-title">Дистанционный<span>учитель</span></h1>
+        <div className="dt-hero-labels">
+          <span className="dt-landing-eyebrow"><span/>РЕСПУБЛИКАНСКИЙ КОНКУРС</span>
+          {!pilotSession && (
+            <span
+              role="status"
+              className={`dt-hero-status dt-hero-status--${hero.tone}`}
+            >
+              <span aria-hidden="true"/>
+              {hero.status}
+            </span>
+          )}
+        </div>
+        <h1 id="dt-landing-title">Учитель{" "}<span style={{ fontSize: "0.72em", whiteSpace: "normal" }}>дистанционного образования</span></h1>
         <p className="dt-landing-subtitle">Республиканский конкурс инновационного опыта педагогических работников</p>
         <p className="dt-landing-description">Площадка для представления и профессионального обсуждения опыта применения дистанционных образовательных технологий, обмена эффективными практиками, экспертной оценки и распространения лучших решений в образовании.</p>
+        {!pilotSession && hero.period && (
+          <div className="dt-hero-period">
+            <CalendarDays size={24} aria-hidden="true"/>
+            <div>
+              <span>{T.period}</span>
+              <strong>{hero.period}</strong>
+              {!standaloneLanding && <small>{T.tzLabel} {hero.timezone}</small>}
+            </div>
+            {standaloneLanding && (
+              <div className="dt-site-period-zone">
+                <MapPin size={22} aria-hidden="true"/>
+                <div>
+                  <span>{T.tzLabel}</span>
+                  <strong>{hero.timezone}</strong>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         {initializingAuth ? (
           <span role="status" className="dt-landing-auth" aria-disabled="true">Проверяем авторизацию…</span>
+        ) : isSignedIn && standaloneLanding && !pilotSession ? (
+          isCommittee || isExpert ? null : hero.open ? (
+            <Link className="dt-landing-auth" to={COMPETITION_REGISTER}>
+              <UserRoundPlus size={20} aria-hidden="true"/>
+              Участие в конкурсе — заявка и допуск
+            </Link>
+          ) : (
+            <span
+              className="dt-landing-auth dt-hero-disabled"
+              aria-disabled="true"
+            >
+              {T.disabled}
+            </span>
+          )
         ) : isSignedIn ? (
           <>
             <Link className="dt-landing-auth" to={destination}><UserRound size={20} aria-hidden="true"/>{actionText}</Link>
             {!pilotSession && <p className="mt-3 max-w-xl text-sm leading-6 text-slate-700">
               Вы авторизованы в ОбрПортале. Участие не оформляется автоматически.
-              Пока конкурсный сервер не подключён, подача и сохранение заявки недоступны.
+              {workspaceMode ? T.note : "\u0421\u0442\u0430\u0442\u0443\u0441 \u0443\u0447\u0430\u0441\u0442\u0438\u044f \u043c\u043e\u0436\u043d\u043e \u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c \u0432 \u0440\u0430\u0437\u0434\u0435\u043b\u0435 \u0443\u0447\u0430\u0441\u0442\u043d\u0438\u043a\u0430. \u041f\u043e\u0434\u0430\u0447\u0430 \u0438 \u0441\u043e\u0445\u0440\u0430\u043d\u0435\u043d\u0438\u0435 \u0437\u0430\u044f\u0432\u043a\u0438 \u043f\u043e\u043a\u0430 \u043d\u0435\u0434\u043e\u0441\u0442\u0443\u043f\u043d\u044b."}
             </p>}
           </>
         ) : (
-          <Link className="dt-landing-auth" to="/register?source=distant-teacher&returnTo=%2Fdistant-teacher%2Fparticipant"><UserRound size={20} aria-hidden="true"/>Зарегистрироваться / войти</Link>
+          pilotSession ? (
+            <Link className="dt-landing-auth" to="/register?source=distant-teacher&returnTo=%2Fdistant-teacher%2Fparticipant"><UserRound size={20} aria-hidden="true"/>Зарегистрироваться / войти</Link>
+          ) : (
+            <div className="dt-hero-actions">
+              {hero.open ? (
+                <Link
+                  className="dt-landing-auth"
+                  to={standaloneLanding && !registrationEnabled
+                    ? COMPETITION_LOGIN
+                    : COMPETITION_REGISTER}
+                >
+                  <UserRoundPlus size={20} aria-hidden="true"/>
+                  {standaloneLanding ? "Принять участие в конкурсе" : T.participate}
+                </Link>
+              ) : (
+                <span
+                  className="dt-landing-auth dt-hero-disabled"
+                  aria-disabled="true"
+                >
+                  {T.disabled}
+                </span>
+              )}
+              {!standaloneLanding && (
+                <Link
+                  className="dt-hero-login"
+                  to={COMPETITION_LOGIN}
+                >
+                  <LogIn size={19} aria-hidden="true"/>
+                  {T.login}
+                </Link>
+              )}
+            </div>
+          )
         )}
       </div>
       <HeroIllustration/>
-    </section>
+    </section>;
+}
+
+export function DistantTeacherPage(props) {
+  const landing = useContext(CompetitionLandingContext);
+
+  return <>
+    {landing && (
+      <CompetitionLandingHeader
+        props={props}
+        registrationEnabled={landing.registrationEnabled}
+      />
+    )}
+
+    <div className={landing ? "dt-landing dt-site-content" : "dt-landing"}>
+    <DistantTeacherHero
+      {...props}
+      standaloneLanding={Boolean(landing)}
+      registrationEnabled={landing?.registrationEnabled ?? true}
+    />
 
     <section className="dt-landing-strip" aria-labelledby="dt-documents-title">
-      <div className="dt-landing-section-title"><FileText aria-hidden="true"/><div><h2 id="dt-documents-title">Официальные документы</h2><p>Основные документы конкурса, определяющие порядок его проведения.</p></div></div>
+      <div className="dt-landing-section-title"><FileText aria-hidden="true"/><div><h2 id="dt-documents-title">{landing ? "Документы конкурса" : "Официальные документы"}</h2><p>Основные документы конкурса, определяющие порядок его проведения.</p></div></div>
       <div className="dt-landing-documents">{DOCUMENTS.map(({title,Icon,href}) => href ? <a className="dt-landing-document" key={title} href={href}><Icon aria-hidden="true"/><span>{title}<small>Опубликован</small></span><Download size={16} aria-hidden="true"/></a> : <button type="button" className="dt-landing-document" key={title} disabled><Icon aria-hidden="true"/><span>{title}<small>Ожидает публикации</small></span><ChevronRight size={16} aria-hidden="true"/></button>)}</div>
     </section>
 
     <section className="dt-landing-strip dt-landing-participation" aria-labelledby="dt-participation-title">
       <div className="dt-landing-section-title"><Target aria-hidden="true"/><div><h2 id="dt-participation-title">Как принять участие</h2><p>Три простых шага, чтобы стать участником конкурса.</p></div></div>
-      <ol className="dt-landing-steps">{STEPS.map(({title,text,Icon},index)=><li key={title}><div className="dt-landing-step-icon"><span>{index+1}</span><Icon aria-hidden="true"/></div><div><h3>{title}</h3><p>{text}</p></div></li>)}</ol>
+      <ol className="dt-landing-steps">{STEPS.map(({title,text,Icon},index)=><li key={title}><div className="dt-landing-step-icon"><span>{index+1}</span><Icon aria-hidden="true"/></div><div><h3>{title}</h3><p>{landing && index === 0 ? "Войдите в ОбрПортал или зарегистрируйтесь и заполните анкету участника." : text}</p></div></li>)}</ol>
     </section>
-    <p className="dt-landing-expert-note">Эксперты регистрируются отдельно. Вход для зарегистрированных экспертов осуществляется через общую авторизацию.</p>
-  </div>;
+    {!landing && (
+      <p className="dt-landing-expert-note">
+        Эксперты регистрируются отдельно. Вход для зарегистрированных экспертов осуществляется через общую авторизацию.
+      </p>
+    )}
+    </div>
+
+    {landing && <CompetitionLandingFooter/>}
+  </>;
 }

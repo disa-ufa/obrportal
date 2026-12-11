@@ -18,6 +18,14 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("APP_VERSION", "OBRPORTAL_APP_VERSION"),
     )
     environment: str = "local"
+    material_dispatch_enabled: bool = False
+    material_submission_enabled: bool = False
+    material_publication_dir: str = "/competition-packages"
+    competition_workspace_enabled: bool = False
+    competition_workspace_operational_enabled: bool = False
+    competition_registration_local_operational_enabled: bool = False
+    competition_registration_local_email_policy: str = "synthetic_only"
+    competition_workspace_marker: SecretStr | None = None
     # Closed in every environment unless separately authorized for exports.
     production_exports_enabled: bool = False
     # Explicit local-only Mintrud XML batch authorization.
@@ -111,6 +119,16 @@ class Settings(BaseSettings):
             "OBRPORTAL_PUBLIC_REGISTRATION_RESEND_RATE_LIMIT_CLIENT_MAX_ATTEMPTS",
         ),
     )
+    public_registration_token_expire_hours: int = Field(
+        default=24, ge=1,
+        validation_alias=AliasChoices("PUBLIC_REGISTRATION_TOKEN_EXPIRE_HOURS",
+                                      "OBRPORTAL_PUBLIC_REGISTRATION_TOKEN_EXPIRE_HOURS"),
+    )
+    password_recovery_token_expire_minutes: int = Field(
+        default=30, ge=1,
+        validation_alias=AliasChoices("PASSWORD_RECOVERY_TOKEN_EXPIRE_MINUTES",
+                                      "OBRPORTAL_PASSWORD_RECOVERY_TOKEN_EXPIRE_MINUTES"),
+    )
     password_setup_rate_limit_window_seconds: int = Field(
         default=900,
         ge=1,
@@ -148,6 +166,13 @@ class Settings(BaseSettings):
             "OBRPORTAL_PASSWORD_RECOVERY_RATE_LIMIT_CLIENT_MAX_ATTEMPTS",
         ),
     )
+    # External mode is closed unless both recipient authorization and bridge are explicit.
+    email_delivery_transport: str = "smtp"
+    email_external_delivery_enabled: bool = False
+    email_external_recipient_allowlist: str = ""
+    email_bridge_queue_dir: str = ""
+    email_bridge_generation: str = ""
+
     email_delivery_enabled: bool = Field(
         default=False,
         validation_alias=AliasChoices(

@@ -5,8 +5,20 @@ from datetime import datetime
 from email.message import EmailMessage
 from email.utils import formataddr
 import smtplib
+import base64
+import json
+import math
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
 
 from app.core.config import Settings, settings
+from app.services import smtp_transport
+from urllib.parse import urlsplit
+from app.services.competition_email_templates import build_competition_email
+from app.services.email_bridge_transport import permitted_external_message, queue_external_message
 
 
 EMAIL_DELIVERY_STATUS_SKIPPED = "skipped"
@@ -32,10 +44,20 @@ def normalize_email_header_value(value: str | None) -> str:
 
 
 def is_email_delivery_configured(email_settings: Settings = settings) -> bool:
+    if not email_settings.email_delivery_enabled or not normalize_email_header_value(email_settings.email_from_address):
+        return False
+    mode = email_settings.email_delivery_transport
+    if mode == "windows_bridge":
+        return bool(
+            email_settings.email_external_delivery_enabled
+            and email_settings.email_bridge_queue_dir
+            and len(email_settings.email_bridge_generation) == 32
+            and len({x.strip().lower() for x in email_settings.email_external_recipient_allowlist.split(",") if x.strip()}) == 1
+        )
     return bool(
-        email_settings.email_delivery_enabled
+        mode == "smtp"
         and normalize_email_header_value(email_settings.smtp_host)
-        and normalize_email_header_value(email_settings.email_from_address)
+        and (not email_settings.smtp_auth_username or email_settings.smtp_auth_value.get_secret_value())
     )
 
 
@@ -246,17 +268,205 @@ def build_password_setup_email_message(
     return message
 
 
+
+_SMTP_WORKER_PATH = Path(
+    smtp_transport.__file__
+).resolve()
+
+_SMTP_WORKER_RESULTS = {
+    ("sent", None),
+    ("failed", "smtp_not_accepted"),
+    ("failed", "smtp_invalid_timeout"),
+    ("failed", "smtp_invalid_message"),
+    ("failed", "smtp_payload_too_large"),
+    ("unknown", "smtp_outcome_uncertain"),
+}
+
+_SMTP_UNKNOWN = (
+    "unknown", "smtp_outcome_uncertain"
+)
+
+_SMTP_CLEANUP_UNKNOWN = (
+    "unknown", "smtp_worker_cleanup_uncertain"
+)
+
+
+def _run_smtp_worker(payload, deadline):
+    process = None
+    outcome = _SMTP_UNKNOWN
+
+    try:
+        wire = json.dumps(
+            payload,
+            ensure_ascii=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+
+        if len(wire) > smtp_transport.MAX_WIRE_BYTES:
+            return ("failed", "smtp_payload_too_large")
+
+        if time.monotonic() >= deadline:
+            return ("failed", "smtp_deadline_before_start")
+
+        # Do not copy application environment, JWT keys,
+        # database URLs or SMTP credentials into the child.
+        child_env = {"PATH": os.defpath}
+
+        if os.name == "nt":
+            for key in ("SystemRoot", "WINDIR"):
+                if key in os.environ:
+                    child_env[key] = os.environ[key]
+
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-I", "-S", "-B",
+                str(_SMTP_WORKER_PATH),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=child_env,
+            close_fds=True,
+            bufsize=0,
+        )
+
+        remaining = deadline - time.monotonic()
+
+        if remaining <= 0:
+            raise TimeoutError("smtp_deadline_elapsed")
+
+        output, _ = process.communicate(
+            input=wire,
+            timeout=remaining,
+        )
+
+        if process.returncode == 0 and len(output) <= 256:
+            value = json.loads(output.decode("ascii"))
+
+            if (
+                isinstance(value, list)
+                and len(value) == 2
+                and isinstance(value[0], str)
+                and (
+                    value[1] is None
+                    or isinstance(value[1], str)
+                )
+                and tuple(value) in _SMTP_WORKER_RESULTS
+            ):
+                outcome = tuple(value)
+
+    except Exception:
+        # No retry and no exception text in returned evidence.
+        outcome = _SMTP_UNKNOWN
+
+    finally:
+        if process is not None:
+            try:
+                if process.poll() is None:
+                    process.kill()
+
+                    # Separate bounded OS cleanup allowance.
+                    process.wait(timeout=1.0)
+
+                if process.poll() is None:
+                    outcome = _SMTP_CLEANUP_UNKNOWN
+
+            except Exception:
+                outcome = _SMTP_CLEANUP_UNKNOWN
+
+            finally:
+                for pipe in (process.stdin, process.stdout):
+                    if pipe is not None:
+                        try:
+                            pipe.close()
+                        except Exception:
+                            pass
+
+    return outcome
+
+
+def _single_envelope_address(message, header_name):
+    values = message.get_all(header_name, [])
+
+    if len(values) != 1:
+        raise ValueError("smtp_invalid_envelope")
+
+    header = values[0]
+
+    if getattr(header, "defects", ()):
+        raise ValueError("smtp_invalid_envelope")
+
+    addresses = getattr(header, "addresses", ())
+
+    if len(addresses) != 1:
+        raise ValueError("smtp_invalid_envelope")
+
+    address = addresses[0]
+
+    if not address.username or not address.domain:
+        raise ValueError("smtp_invalid_envelope")
+
+    return address.addr_spec
+
+
+def _prepare_smtp_payload(message, email_settings, timeout):
+    forbidden = {"cc", "bcc", "sender"}
+
+    if any(
+        name.casefold() in forbidden
+        or name.casefold().startswith("resent-")
+        for name in message.keys()
+    ):
+        raise ValueError("smtp_multiple_envelopes_refused")
+
+    sender = _single_envelope_address(
+        message, "From"
+    )
+
+    recipient = _single_envelope_address(
+        message, "To"
+    )
+
+    username = email_settings.smtp_auth_username
+
+    return {
+        "host": email_settings.smtp_host,
+        "port": email_settings.smtp_port,
+        "timeout": timeout,
+        "use_ssl": email_settings.smtp_use_ssl,
+        "use_tls": email_settings.smtp_use_tls,
+        "username": username,
+        "password": (
+            email_settings.smtp_auth_value.get_secret_value()
+            if username else ""
+        ),
+        "sender": sender,
+        "recipient": recipient,
+        "message": base64.b64encode(
+            message.as_bytes()
+        ).decode("ascii"),
+    }
+
+
 def send_email_message(
     message: EmailMessage,
     *,
     email_settings: Settings = settings,
 ) -> EmailDeliveryResult:
-    recipient = normalize_email_header_value(message.get("To"))
-    subject = normalize_email_header_value(message.get("Subject"))
+    started = time.monotonic()
+
+    recipient = normalize_email_header_value(
+        message.get("To")
+    )
+
+    subject = normalize_email_header_value(
+        message.get("Subject")
+    )
 
     if not recipient:
         return EmailDeliveryResult(
-            status=EMAIL_DELIVERY_STATUS_FAILED,
+            status="failed",
             recipient=recipient,
             subject=subject,
             detail="Recipient email is missing.",
@@ -265,50 +475,93 @@ def send_email_message(
 
     if not is_email_delivery_configured(email_settings):
         return EmailDeliveryResult(
-            status=EMAIL_DELIVERY_STATUS_SKIPPED,
+            status="skipped",
             recipient=recipient,
             subject=subject,
             detail="Email delivery is disabled or SMTP settings are incomplete.",
         )
 
-    smtp_factory = smtplib.SMTP_SSL if email_settings.smtp_use_ssl else smtplib.SMTP
-
     try:
-        with smtp_factory(
-            email_settings.smtp_host,
-            email_settings.smtp_port,
-            timeout=email_settings.smtp_timeout_seconds,
-        ) as smtp:
-            smtp.ehlo()
-
-            if email_settings.smtp_use_tls and not email_settings.smtp_use_ssl:
-                smtp.starttls()
-                smtp.ehlo()
-
-            if email_settings.smtp_auth_username:
-                smtp.login(
-                    email_settings.smtp_auth_username,
-                    email_settings.smtp_auth_value.get_secret_value(),
-                )
-
-            smtp.send_message(message)
-
-    except Exception as exc:
-        return EmailDeliveryResult(
-            status=EMAIL_DELIVERY_STATUS_FAILED,
-            recipient=recipient,
-            subject=subject,
-            detail="Email delivery failed.",
-            error=exc.__class__.__name__,
+        timeout = float(
+            email_settings.smtp_timeout_seconds
         )
 
-    return EmailDeliveryResult(
-        status=EMAIL_DELIVERY_STATUS_SENT,
-        recipient=recipient,
-        subject=subject,
-        detail="Email sent.",
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("smtp_invalid_timeout")
+
+    except (TypeError, ValueError, OverflowError):
+        return EmailDeliveryResult(
+            status="failed",
+            recipient=recipient,
+            subject=subject,
+            detail="SMTP deadline configuration is invalid.",
+            error="smtp_invalid_timeout",
+        )
+
+    try:
+        payload = _prepare_smtp_payload(
+            message,
+            email_settings,
+            timeout,
+        )
+    except Exception:
+        return EmailDeliveryResult(
+            status="failed",
+            recipient=recipient,
+            subject=subject,
+            detail="SMTP message preparation failed.",
+            error="smtp_invalid_message",
+        )
+
+    mode = email_settings.email_delivery_transport
+    internal = email_settings.smtp_host in {"obr-reg3c-mail", "obr-m4p9-20261111-mail"}
+    if mode == "smtp" and not internal and not email_settings.email_external_delivery_enabled:
+        return EmailDeliveryResult("failed", recipient, subject,
+                                   "External SMTP delivery is disabled.",
+                                   "external_delivery_disabled")
+    if mode == "windows_bridge" and not permitted_external_message(message, email_settings):
+        return EmailDeliveryResult("failed", recipient, subject,
+                                   "External recipient not authorized.",
+                                   "external_recipient_not_authorized")
+    if mode == "windows_bridge":
+        try:
+            sent, bridge_error = queue_external_message(message, email_settings)
+        except Exception:
+            sent, bridge_error = False, "bridge_transport_failed"
+        if sent and bridge_error is None:
+            return EmailDeliveryResult("sent", recipient, subject, "External SMTP accepted.")
+        if not sent and bridge_error in {
+            "external_recipient_not_authorized", "bridge_generation_not_ready",
+            "bridge_worker_unavailable",
+        }:
+            return EmailDeliveryResult("failed", recipient, subject,
+                                       "Bridge did not accept the request.", bridge_error)
+        return EmailDeliveryResult("unknown", recipient, subject,
+                                   "Bridge outcome uncertain; do not retry automatically.",
+                                   "bridge_outcome_uncertain")
+    if mode != "smtp" or email_settings.smtp_use_tls == email_settings.smtp_use_ssl:
+        return EmailDeliveryResult("failed", recipient, subject,
+                                   "Invalid SMTP transport or TLS configuration.",
+                                   "invalid_smtp_tls_configuration")
+
+    status, error = _run_smtp_worker(
+        payload,
+        started + timeout,
     )
 
+    details = {
+        "sent": "SMTP acceptance confirmed.",
+        "failed": "SMTP message was not accepted.",
+        "unknown": "SMTP outcome uncertain; do not retry automatically.",
+    }
+
+    return EmailDeliveryResult(
+        status=status,
+        recipient=recipient,
+        subject=subject,
+        detail=details[status],
+        error=error,
+    )
 
 
 def send_password_setup_email(
@@ -495,6 +748,8 @@ def build_public_registration_email_message(
     app_name: str | None = None,
     email_settings: Settings = settings,
 ) -> EmailMessage:
+    if urlsplit(setup_url).path == "/distant-teacher/set-password":
+        return build_competition_email(recipient=recipient, user_email=user_email or recipient, url=setup_url, expires_at=expires_at, recovery=False, email_settings=email_settings)
     normalized_recipient = normalize_email_header_value(
         recipient
     )
@@ -767,6 +1022,8 @@ def build_password_reset_email_message(
     app_name: str | None = None,
     email_settings: Settings = settings,
 ) -> EmailMessage:
+    if urlsplit(reset_url).path == "/distant-teacher/reset-password":
+        return build_competition_email(recipient=recipient, user_email=user_email or recipient, url=reset_url, expires_at=expires_at, recovery=True, email_settings=email_settings)
     normalized_recipient = normalize_email_header_value(recipient)
     if not normalized_recipient:
         raise ValueError("Recipient email is required.")

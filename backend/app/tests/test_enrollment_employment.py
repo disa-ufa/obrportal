@@ -89,7 +89,7 @@ async def stand(pg_applicability_db, monkeypatch):
         session.add_all([document, protected])
         await session.flush()
         enrollment_ids, document_id = [row.id for row in enrollments], document.id
-        tokens = {label: {"Authorization": "Bearer " + create_access_token(user.id)}
+        tokens = {label: {"Authorization": "Bearer " + create_access_token(user.id, hashed_password=user.hashed_password)}
                   for label, user in (("owner", owner), ("admin", admin))}
 
     async def test_db():

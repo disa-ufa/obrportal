@@ -3,6 +3,7 @@ from app.services.registry_batch_transaction import get_registry_batch_db, requi
 from app.services.registry_import_transaction import prepare_import_scope, get_registry_import_db, require_registry_import_user
 
 import asyncio
+from functools import partial
 from contextlib import AsyncExitStack, asynccontextmanager
 from hashlib import sha256
 import re
@@ -253,8 +254,12 @@ from app.services.learner_import_batches import (
 )
 from app.services.learner_import_parser import parse_learner_import_file
 from app.services.email_delivery import (
+    EmailDeliveryResult,
     send_course_assignment_email,
     send_password_setup_email,
+)
+from app.services.password_mail_lifecycle import (
+    MailIntent, password_mail_intent, commit_mail_batch, dispatch_mail_batch,
 )
 from app.services.user_password_tokens import build_password_setup_url, create_user_password_token
 from app.schemas.admin import (
@@ -2185,8 +2190,11 @@ async def reset_user_password(
 ) -> AdminUserDetail:
     user = await get_admin_user_or_404(user_id, session)
 
+    await session.refresh(user, with_for_update=True)
     before = user_snapshot(user)
     user.hashed_password = get_password_hash(payload.password)
+    from app.services.user_password_tokens import invalidate_all_user_password_tokens
+    await invalidate_all_user_password_tokens(session, user_id=user.id)
 
     await session.flush()
 
@@ -2229,16 +2237,15 @@ async def invite_user(
         mark_sent=False,
     )
 
+    user_id_snapshot, email = str(user.id), user.email
+    expires_at = created_token.record.expires_at
     setup_url = build_password_setup_url(settings.public_base_url, created_token.raw_token)
-    email_delivery_result = send_password_setup_email(
-        recipient=user.email,
-        user_email=user.email,
-        setup_url=setup_url,
-        expires_at=created_token.record.expires_at,
+    intent = password_mail_intent(
+        user=user, created_token=created_token, actor_id=str(current_user.id),
+        ip_address=get_request_ip(request), user_agent=get_request_user_agent(request),
+        sender=partial(send_password_setup_email, recipient=email, user_email=email,
+                       setup_url=setup_url, expires_at=expires_at),
     )
-
-    if email_delivery_result.sent:
-        created_token.record.sent_at = datetime.now(timezone.utc)
 
     await create_admin_audit_event(
         session,
@@ -2252,21 +2259,27 @@ async def invite_user(
             "password_link_id": created_token.record.id,
             "expires_at": created_token.record.expires_at.isoformat(),
             "delivery_mode": "email",
-            "email_delivery_status": email_delivery_result.status,
-            "email_delivery_error": email_delivery_result.error,
+            "email_delivery_status": "pending",
+            "email_delivery_error": None,
             "setup_url_returned": True,
         },
         request=request,
     )
 
-    await session.commit()
+    receipt = await commit_mail_batch(session, [intent])
+    email_delivery_result, = await dispatch_mail_batch(session, receipt)
+    if email_delivery_result.status == "unknown":
+        raise HTTPException(
+            status_code=503,
+            detail="Account committed; SMTP outcome uncertain; do not retry automatically.",
+        )
 
     return AdminUserInviteResponse(
         status="created",
-        user_id=str(user.id),
-        email=user.email,
+        user_id=user_id_snapshot,
+        email=email,
         setup_url=setup_url,
-        expires_at=created_token.record.expires_at,
+        expires_at=expires_at,
         email_delivery_status=email_delivery_result.status,
         email_delivery_detail=email_delivery_result.detail,
         email_delivery_error=email_delivery_result.error,
@@ -8383,6 +8396,9 @@ async def apply_learner_import(
 ) -> AdminLearnerImportBatchDetail:
     batch = await prepare_import_scope(session=session, batch_id=batch_id, actor=current_user)
 
+    actor_id = str(current_user.id)
+    intents = []
+    delivery_targets = []
     try:
         preflight = (
             await build_learner_import_preflight(
@@ -8443,6 +8459,7 @@ async def apply_learner_import(
             for item in preflight.rows
         }
 
+        successful_rows = {str(row.id) for row in batch.rows if row.status == "applied"}
         course_titles: dict[str, str] = {}
 
         invitations: list[
@@ -8452,6 +8469,8 @@ async def apply_learner_import(
         for candidate in (
             apply_result.invitation_candidates
         ):
+            if str(candidate.row_id) not in successful_rows:
+                continue
             invited_user = await session.get(
                 User,
                 candidate.user_id,
@@ -8517,24 +8536,20 @@ async def apply_learner_import(
                             candidate.course_id
                         ] = invitation_course_title
 
-            delivery_result = (
-                send_password_setup_email(
-                    recipient=invited_user.email,
-                    user_email=invited_user.email,
-                    setup_url=setup_url,
-                    expires_at=(
-                        created_token.record.expires_at
-                    ),
-                    course_title=(
-                        invitation_course_title
-                    ),
-                )
+            intents.append(password_mail_intent(
+                user=invited_user, created_token=created_token, actor_id=actor_id,
+                ip_address=get_request_ip(request), user_agent=get_request_user_agent(request),
+                sender=partial(
+                    send_password_setup_email, recipient=invited_user.email,
+                    user_email=invited_user.email, setup_url=setup_url,
+                    expires_at=created_token.record.expires_at,
+                    course_title=invitation_course_title,
+                ),
+            ))
+            delivery_targets.append(("invitation", len(invitations), candidate.row_id))
+            delivery_result = EmailDeliveryResult(
+                "pending", invited_user.email, "", "Awaiting account commit."
             )
-
-            if delivery_result.sent:
-                created_token.record.sent_at = (
-                    datetime.now(timezone.utc)
-                )
 
             invitations.append(
                 AdminLearnerImportInvitationItem(
@@ -8582,6 +8597,8 @@ async def apply_learner_import(
             apply_result
             .course_notification_candidates
         ):
+            if str(candidate.row_id) not in successful_rows:
+                continue
             notified_user = await session.get(
                 User,
                 candidate.user_id,
@@ -8630,15 +8647,20 @@ async def apply_learner_import(
                     candidate.course_id
                 ] = course_title
 
-            delivery_result = (
-                send_course_assignment_email(
-                    recipient=notified_user.email,
-                    user_email=notified_user.email,
-                    course_title=course_title,
-                    portal_url=(
-                        settings.public_base_url
-                    ),
-                )
+            intents.append(MailIntent(
+                user_id=str(notified_user.id), email=notified_user.email,
+                credential=notified_user.hashed_password, actor_id=actor_id,
+                course_id=str(candidate.course_id),
+                ip_address=get_request_ip(request), user_agent=get_request_user_agent(request),
+                sender=partial(
+                    send_course_assignment_email, recipient=notified_user.email,
+                    user_email=notified_user.email, course_title=course_title,
+                    portal_url=settings.public_base_url,
+                ),
+            ))
+            delivery_targets.append(("course", len(course_notifications), candidate.row_id))
+            delivery_result = EmailDeliveryResult(
+                "pending", notified_user.email, "", "Awaiting account commit."
             )
 
             course_notifications.append(
@@ -8716,62 +8738,13 @@ async def apply_learner_import(
                 "created_invitations_count": len(
                     invitations
                 ),
-                "sent_invitations_count": sum(
-                    1
-                    for item in invitations
-                    if (
-                        item.email_delivery_status
-                        == "sent"
-                    )
-                ),
-                "failed_invitations_count": sum(
-                    1
-                    for item in invitations
-                    if (
-                        item.email_delivery_status
-                        == "failed"
-                    )
-                ),
-                "skipped_invitations_count": sum(
-                    1
-                    for item in invitations
-                    if (
-                        item.email_delivery_status
-                        == "skipped"
-                    )
-                ),
-                "course_notifications_count": len(
-                    course_notifications
-                ),
-                "sent_course_notifications_count": sum(
-                    1
-                    for item in course_notifications
-                    if (
-                        item.email_delivery_status
-                        == "sent"
-                    )
-                ),
-                "failed_course_notifications_count": sum(
-                    1
-                    for item in course_notifications
-                    if (
-                        item.email_delivery_status
-                        == "failed"
-                    )
-                ),
-                "skipped_course_notifications_count": sum(
-                    1
-                    for item in course_notifications
-                    if (
-                        item.email_delivery_status
-                        == "skipped"
-                    )
-                ),
+                "course_notifications_count": len(course_notifications),
+                "mail_delivery_phase": "pending_post_commit",
             },
             request=request,
         )
 
-        await session.commit()
+        receipt = await commit_mail_batch(session, intents)
 
     except ValueError as exc:
         await session.rollback()
@@ -8796,6 +8769,54 @@ async def apply_learner_import(
                 "user, phone, profile or "
                 "enrollment data"
             ),
+        )
+
+    results = await dispatch_mail_batch(session, receipt)
+    for (kind, index, row_id), result in zip(delivery_targets, results, strict=True):
+        item = invitations[index] if kind == "invitation" else course_notifications[index]
+        item.email_delivery_status = result.status
+        item.email_delivery_detail = result.detail
+        item.email_delivery_error = result.error
+        outcome = applied_row_outcomes.get(row_id)
+        if outcome is not None:
+            outcome.update(
+                email_delivery_status=result.status,
+                email_delivery_detail=result.detail,
+                email_delivery_error=result.error,
+            )
+
+    # Final mail counters are persisted separately after all delivery attempts.
+    # Do not reuse expired actor/batch ORM instances after eligibility rollback.
+    summary = {
+        "batch_id": batch_id,
+        "created_invitations_count": len(invitations),
+        "course_notifications_count": len(course_notifications),
+    }
+    for label, items in (("invitations", invitations), ("course_notifications", course_notifications)):
+        for delivery_status in ("sent", "failed", "skipped", "unknown"):
+            summary[f"{delivery_status}_{label}_count"] = sum(
+                item.email_delivery_status == delivery_status for item in items
+            )
+    try:
+        # Actor absence is handled by the individual delivery audits; this
+        # summary avoids a stale FK/ORM dependency and keeps the actor identifier.
+        session.add(AuditEvent(
+            action="admin.learner_import_mail_completed", entity_type="import_batch",
+            entity_id=batch_id, actor_user_id=None,
+            ip_address=get_request_ip(request), user_agent=get_request_user_agent(request),
+            payload={**summary, "requested_by_user_id": actor_id},
+        ))
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail="Import committed; delivery summary recording uncertain; do not retry automatically.",
+        ) from None
+    if any(result.status == "unknown" for result in results):
+        raise HTTPException(
+            status_code=503,
+            detail="Import committed; some SMTP outcomes uncertain; do not retry automatically.",
         )
 
     refreshed_batch = (

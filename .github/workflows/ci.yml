@@ -353,6 +353,24 @@ jobs:
             --deselect=app/tests/test_learner_documents_backend_api_contract.py::test_learner_documents_contract_fields_filters_and_public_verification \
             --deselect=app/tests/test_learner_documents_backend_api_contract.py::test_learner_document_download_rejects_foreign_learner
 
+      - name: Qualify Entry Status ACL policy
+        timeout-minutes: 5
+        run: |
+          python scripts/test_competition_entry_release_acl.py
+          python scripts/ci_competition_entry_acl.py --image postgres:16-alpine --evidence runner-evidence/competition-entry-acl
+
+      - name: Clean up Entry Status ACL qualification
+        if: always()
+        run: python scripts/ci_competition_entry_acl.py --evidence runner-evidence/competition-entry-acl --cleanup-only
+
+      - name: Preserve Entry Status ACL diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: competition-entry-acl-evidence
+          path: runner-evidence/competition-entry-acl
+          if-no-files-found: warn
+
       - name: Run isolated registry PostgreSQL and HTTP regressions
         run: |
           python scripts/ci_registry_synthetic.py --check-contract

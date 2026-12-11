@@ -13,7 +13,8 @@ class CompetitionConsentRevision(Base, UUIDPrimaryKeyMixin):
         UniqueConstraint("id", "competition_id", name="uq_ccr_id_competition"),
         UniqueConstraint("id", "competition_id", "version", "content_sha256", name="uq_ccr_evidence"),
         CheckConstraint("content_sha256 = encode(sha256(content), 'hex')", name="ck_ccr_hash"),
-        CheckConstraint("length(content) > 0 AND length(version) > 0 AND length(document_id) > 0 AND length(approval_document_id) > 0 AND length(approval_details) > 0", name="ck_ccr_required"),
+        CheckConstraint("length(content) > 0 AND length(version) > 0 AND length(document_id) > 0 AND length(approval_details) > 0 AND ((publication_mode = 'approved' AND approval_document_id IS NOT NULL AND length(approval_document_id) > 0) OR (publication_mode = 'local_test' AND approval_document_id IS NULL))", name="ck_ccr_required"),
+        CheckConstraint("publication_mode IN ('approved', 'local_test')", name="ck_ccr_publication_mode"),
         CheckConstraint("(revoked_at IS NULL AND revoked_by_user_id IS NULL AND revocation_reason IS NULL) OR (revoked_at IS NOT NULL AND revoked_by_user_id IS NOT NULL AND revocation_reason IS NOT NULL AND length(trim(revocation_reason)) > 0 AND revoked_at >= registered_at)", name="ck_ccr_revocation"),
     )
     competition_id: Mapped[str] = mapped_column(ForeignKey("competitions.id", ondelete="RESTRICT"), index=True)
@@ -23,7 +24,8 @@ class CompetitionConsentRevision(Base, UUIDPrimaryKeyMixin):
     content: Mapped[bytes] = mapped_column(LargeBinary)
     content_sha256: Mapped[str] = mapped_column(String(64))
     effective_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    approval_document_id: Mapped[str] = mapped_column(String(255))
+    publication_mode: Mapped[str] = mapped_column(String(32), default="approved", server_default="approved")
+    approval_document_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     approval_details: Mapped[str] = mapped_column(Text)
     registered_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     registered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

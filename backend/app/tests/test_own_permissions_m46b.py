@@ -45,7 +45,7 @@ if UNIFY_MARKER is not None:
     ):
         raise RuntimeError("Unsafe own-permissions qualification environment")
     BASE = "http://127.0.0.1:8000"
-users={};roles={}
+users={};roles={};credential_hashes={}
 async def db(fn):
  engine=create_async_engine(settings.database_url,poolclass=NullPool)
  try:
@@ -53,14 +53,14 @@ async def db(fn):
    result=await fn(s);await s.commit();return result
  finally:await engine.dispose()
 def run(fn):return asyncio.run(db(fn))
-def headers(kind):return {'Authorization':'Bearer '+create_access_token(users[kind])}
+def headers(kind):return {'Authorization':'Bearer '+create_access_token(users[kind],hashed_password=credential_hashes[kind])}
 def get(path,kind):return httpx.get(BASE+path,headers=headers(kind),trust_env=False)
 @pytest.fixture(scope='module',autouse=True)
 def server():
  async def seed(s):
   org=Organization(name='Synthetic',inn='0274000000');s.add(org);await s.flush()
   for name,codes,scoped in [('both',['mintrud.read','mintrud.write'],False),('read',['mintrud.read'],False),('none',[],False),('org',['mintrud.read','mintrud.write'],True),('write',['mintrud.write'],False),('admin',['admin.roles.read'],False)]:
-   u=User(email=uuid.uuid4().hex+'@synthetic.test',hashed_password='unused',is_active=True);r=Role(code='synthetic-'+uuid.uuid4().hex,name=name);s.add_all([u,r]);await s.flush();users[name]=str(u.id);roles[name]=str(r.id)
+   u=User(email=uuid.uuid4().hex+'@synthetic.test',hashed_password='unused',is_active=True);r=Role(code='synthetic-'+uuid.uuid4().hex,name=name);s.add_all([u,r]);await s.flush();users[name]=str(u.id);roles[name]=str(r.id);credential_hashes[name]=u.hashed_password
    s.add(UserRole(user_id=u.id,role_id=r.id,organization_id=org.id if scoped else None))
    for code in codes:
     p=await s.scalar(select(Permission).where(Permission.code==code))

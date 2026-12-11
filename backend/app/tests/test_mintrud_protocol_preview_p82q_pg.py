@@ -199,7 +199,10 @@ async def lab():
         if program is None:program=Program(learn_program_id=1,code='P82Q-A',title='P82Q Synthetic Program A',schema_version='1.0.9',is_active=True);db.add(program);await db.flush()
         lab.program={column.key:deepcopy(getattr(program,column.key)) for column in program.__table__.columns}
         await db.commit()
-    lab.token=create_access_token(lab.principal);lab.denied_token=create_access_token(lab.denied)
+    async with lab.sessions() as credentials:
+        credential_hashes = {uid: (await credentials.get(User, uid)).hashed_password
+                             for uid in (lab.principal, lab.denied)}
+    lab.token=create_access_token(lab.principal,hashed_password=credential_hashes[lab.principal]);lab.denied_token=create_access_token(lab.denied,hashed_password=credential_hashes[lab.denied])
     event.listen(read_engine.sync_engine,'before_cursor_execute',lab.capture)
     async with read_engine.connect() as connection:
         assert await connection.scalar(text('SHOW transaction_read_only'))=='on'

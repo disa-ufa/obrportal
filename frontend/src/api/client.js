@@ -1,4 +1,6 @@
+import { createCompetitionWorkspaceApi } from "./competitionWorkspace.mjs";
 import { createCompetitionDraftApi } from "./competitionDraft.mjs";
+import { createCompetitionEntryApi } from "./competitionEntry.mjs";
 import { COMPETITION_CABINET_ENABLED } from "./competitionActivation.mjs";
 const RAW_API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL ??
@@ -2039,6 +2041,15 @@ export const confirmRegistryAutomaticApplicability = (registry, id, payload) => 
   { method: "POST", body: JSON.stringify(payload) },
 );
 
+// Read-only status is independent of the closed draft/write release gate.
+export const competitionEntryApi = createCompetitionEntryApi((path, options) => {
+  if (!captureAuthSession().token) {
+    const error = new Error("Authentication required"); error.status = 401;
+    return Promise.reject(error);
+  }
+  return request(path, options);
+});
+
 // Prepared real authenticated transport; closed independently of server gate.
 export const competitionDraftApi = createCompetitionDraftApi((path, options) => {
   if (!COMPETITION_CABINET_ENABLED) {
@@ -2051,3 +2062,198 @@ export const getAdminMintrudMissingApplicabilityPreview = (parameters = {}) => {
   const query = new URLSearchParams(Object.entries(parameters).filter(([, value]) => value !== undefined));
   return request(`/api/v1/admin/mintrud/local-workflow/missing-applicability-preview?${query}`, { cache: 'no-store' });
 };
+
+// Registration requests remain bound to the session that loaded consent.
+export async function competitionAccountRegistrationRequest(
+  owner,
+  { method = "GET", data, signal } = {},
+) {
+  const token = owner?.accessToken;
+
+  function ensureCurrent() {
+    if (
+      signal?.aborted ||
+      !token ||
+      !isCurrentAuthSession(owner)
+    ) {
+      throw Object.assign(
+        new Error("Authentication required or changed"),
+        { status: 401 },
+      );
+    }
+  }
+
+  ensureCurrent();
+
+  if (!["GET", "POST"].includes(method)) {
+    throw new Error("Unsupported registration method");
+  }
+
+  let result;
+
+  try {
+    result = await request(
+      "/api/v1/competitions/distant-teacher/workspace/registration",
+      {
+        method,
+        signal,
+        cache: "no-store",
+        redirect: "error",
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        ...(method === "POST"
+          ? { body: JSON.stringify(data) }
+          : {}),
+      },
+    );
+  } catch (error) {
+    ensureCurrent();
+    throw error;
+  }
+
+  ensureCurrent();
+
+  return result;
+}
+
+// Versioned local competition transport. Authorization stays server-side.
+export const competitionWorkspaceApi = createCompetitionWorkspaceApi(request, async (path) => {
+  const owner = captureAuthSession();
+  const token = owner.accessToken || owner.token;
+
+  function ensureCurrent() {
+    if (
+      !token ||
+      (owner.accessToken && owner.token && owner.accessToken !== owner.token) ||
+      !isCurrentAuthSession(owner)
+    ) {
+      throw Object.assign(new Error("Authentication required or changed"), { status: 401 });
+    }
+  }
+
+  ensureCurrent();
+
+  const response = await fetch(buildApiUrl(path), {
+    method: "GET",
+    cache: "no-store",
+    redirect: "error",
+    headers: { Authorization: `Bearer ${token}` }
+  });
+
+  ensureCurrent();
+
+  if (!response.ok) {
+    throw Object.assign(new Error("Download unavailable"), {
+      status: response.status
+    });
+  }
+
+  const blob = await response.blob();
+  ensureCurrent();
+
+  const fallback = path.endsWith("/document")
+    ? "TEST-competition-result.txt"
+    : "competition-material.txt";
+
+  const supplied = String(extractDownloadFilename(response, fallback) || fallback);
+  const basename = supplied.split(/[\\/]/).pop() || fallback;
+
+  const cleaned = Array.from(basename, ch =>
+    ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127 ? "_" : ch
+  ).join("").replace(/[<>:"|?*]/g, "_").trim();
+
+  const filename = !cleaned || cleaned === "." || cleaned === ".."
+    ? fallback
+    : cleaned;
+
+  const url = URL.createObjectURL(blob);
+  let link;
+
+  try {
+    ensureCurrent();
+    link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.hidden = true;
+    document.body.appendChild(link);
+    ensureCurrent();
+    link.click();
+  } finally {
+    link?.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+});
+
+export async function committeeRegistrationRequest(
+  owner,
+  { kind, id, query, data, key, signal } = {},
+) {
+  const root =
+    "/api/v1/competitions/distant-teacher/workspace";
+
+  const token = owner?.accessToken;
+
+  function ensureCurrent() {
+    if (
+      signal?.aborted ||
+      !token ||
+      !isCurrentAuthSession(owner)
+    ) {
+      throw Object.assign(
+        new Error("Authentication session changed"),
+        { status: 401 },
+      );
+    }
+  }
+
+  ensureCurrent();
+
+  let path;
+  let method = "GET";
+
+  if (kind === "list") {
+    const params = new URLSearchParams(query);
+    path = root + "/registration-forms?" + params;
+  } else if (kind === "detail") {
+    if (typeof id !== "string" || !id) {
+      throw new Error("Missing registration ID");
+    }
+    path = root + "/registration-forms/" + encodeURIComponent(id);
+  } else if (kind === "decision") {
+    if (typeof id !== "string" || !id || !key) {
+      throw new Error("Missing decision identity");
+    }
+    path = root + "/memberships/" + encodeURIComponent(id);
+    method = "PUT";
+  } else {
+    throw new Error("Unsupported registration operation");
+  }
+
+  let result;
+
+  try {
+    result = await request(path, {
+      method,
+      signal,
+      cache: "no-store",
+      redirect: "error",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(method === "PUT"
+          ? { "Idempotency-Key": key }
+          : {}),
+      },
+      ...(method === "PUT"
+        ? { body: JSON.stringify(data) }
+        : {}),
+    });
+  } catch (error) {
+    ensureCurrent();
+    throw error;
+  }
+
+  ensureCurrent();
+
+  return result;
+}

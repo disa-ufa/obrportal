@@ -30,6 +30,28 @@ SOURCE_CODE_EXTENSIONS = {
 }
 
 SAFE_VALUE_MARKERS = {
+    'synthetic-mail-secret',
+    'synthetic-original-password',
+    'synthetic-denied-password',
+    'synthetic-reset-token',
+    'synthetic-reset-password',
+    'reg3b_synthetic_one_time_value',
+    'short&token=duplicate',
+    'reg3b_synthetic_reset_value',
+    'reg3b_privacy_synthetic_value',
+
+    # Exact reviewed non-production fixture literals from recovered unit tests.
+    'synthetic!pass2026',
+    'synthetic-admin-new-password',
+    'synthetic-password-not-a-real-secret',
+    'synthetic-reset-password',
+    'synthetic-self-race',
+    'synthetic-setup-password',
+    'synthetic-setup-race',
+    'unit-rate-limit-key',
+
+    # Exact non-credential literal used by the synthetic Entry HTTP test.
+    "synthetic-token",
     "change-me",
     "changeme",
     "example",
@@ -93,7 +115,7 @@ def looks_like_code_reference(path: Path, value: str) -> bool:
     # comments, other statements and words inside a literal never grant a bypass.
     return bool(re.fullmatch(
         r"[A-Za-z_$][A-Za-z0-9_$]*"
-        r"(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*(?:\([^)]*\)?)?",
+        r"(?:(?:\.|\?\.)[A-Za-z_$][A-Za-z0-9_$]*)*(?:\([^)]*\)?)?",
         value,
     ))
 

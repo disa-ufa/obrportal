@@ -60,6 +60,8 @@ REQUIRED_COMPOSE_SECTIONS = [
 ]
 
 REQUIRED_RELEASE_COMMANDS = [
+    "python scripts/test_competition_entry_release_acl.py",
+    "python scripts/ci_competition_entry_acl.py",
     "python scripts/secret_scan.py",
     "python scripts/check_text_encoding.py",
     "python scripts/check_source_bom.py",
@@ -103,6 +105,10 @@ REQUIRED_RELEASE_COMMANDS = [
 ]
 
 REQUIRED_SUPPORT_FILES = [
+    "scripts/competition_entry_acl.sql",
+    "scripts/ci_competition_entry_acl.py",
+    "scripts/check_competition_entry_release_acl.py",
+    "scripts/test_competition_entry_release_acl.py",
     "scripts/check_ci_local_gate.py",
     "scripts/check_release_readiness.py",
     "scripts/check_release_versioning.py",
