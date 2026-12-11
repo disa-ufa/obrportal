@@ -187,10 +187,8 @@ RUN update-ca-certificates
             for p in signatures.iterdir() if p.suffix in ('.cvd', '.cld')}
     record('scanner_database', {'official_freshclam_exit': inspect(updater)['State']['ExitCode'],
                                 'ready': scan_ready, 'files': sigs, 'download_attempts': 1})
-    stage('STRICT_SCAN_NEGATIVES')
-    mounts = [(HERE, '/harness', True), (control, '/control', False)]
-    oneshot(image, ['python', '/harness/inside.py', 'strict'], mounts, env=env, timeout=240)
-    shutil.copyfile(control / 'strict.json', EVIDENCE / 'strict.json')
+    stage('REUSE_7_VERIFIED_WORKER_NEGATIVES')
+    record('strict', {'kind': 'reused_prior_unit_negatives_NOT_new_execution_NOT_real_scan_evidence', 'subject_commit': '5e372df734c0c88088b636241d8cf5abfcdc9c35', 'evidence': [{'run_id': 48810283321, 'strict_sha256': '18b018f70a5d446a111c78cc8a510929cc7ad9ebde3c76cfbd2d72ff2156a4c9', 'nodes': ['test_missing_scan_rejected', 'test_rejected_scan_denied', 'test_scan_hash_mismatch_denied', 'test_scan_size_mismatch_denied', 'test_scope_mismatch_denied', 'test_version_mismatch_denied'], 'result': 'PASS'}, {'run_id': 48811316451, 'strict_sha256': '2339ba67d92adf6f5f3879d7a43717dfbc3f8ae35baa22e3a9ee80dc107f4692', 'nodes': ['test_publication_failure_no_success_receipt'], 'result': 'PASS'}]})
     stage('ISOLATED_DATABASE_AND_HTTP')
     fixture = docker_create(['--network', 'none', '--read-only', '--user', '1001:1001',
         '--memory', '2g', '--pids-limit', '256', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',

@@ -112,6 +112,10 @@ async def bootstrap():
         s.add(UserRole(user_id=ctx['users']['organizer']['id'], role_id=roles['competition_committee']))
         await s.execute(text('INSERT INTO competition_operator_grants(user_id,reviewer_user_id,can_create) VALUES(:u,:r,true)'),
                         {'u': ctx['users']['organizer']['id'], 'r': ctx['users']['reviewer']['id']})
+    async with AsyncSessionLocal() as s:
+        revision = (await s.execute(text('SELECT version_num FROM alembic_version'))).scalar_one()
+        assert re.fullmatch(r'[A-Za-z0-9_]{1,100}', revision)
+        report['alembic_revision'] = revision
     mark('owned_database_identity_and_limited_role')
     save()
 
@@ -124,11 +128,18 @@ async def documents(cid):
             ('competition_consent_revisions', 'consent', 'active_registration_consent_revision_id')):
             content = ('РАБОЧАЯ ТЕСТОВАЯ РЕДАКЦИЯ — SYNTHETIC QUALIFICATION ONLY. '
                        'Не юридический документ; нет реальных персональных данных. ' + doc).encode()
+            required = (await s.execute(text("""SELECT column_name FROM information_schema.columns
+                WHERE table_schema='public' AND table_name=:table AND is_nullable='NO'
+                AND column_default IS NULL AND is_identity='NO'"""), {'table': table})).scalars().all()
+            supplied = {'id','competition_id','document_id','version','content_type','content',
+                        'content_sha256','effective_at','publication_mode','approval_document_id',
+                        'approval_details','registered_by_user_id','registered_at'}
+            assert set(required) <= supplied, 'fixture_missing_required_column'
             rid = str(uuid4())
             await s.execute(text(f'''INSERT INTO {table}(id,competition_id,document_id,version,content_type,content,
-                content_sha256,effective_at,publication_mode,approval_document_id,approval_details,registered_by_user_id)
+                content_sha256,effective_at,publication_mode,approval_document_id,approval_details,registered_by_user_id,registered_at)
                 VALUES(:id,:cid,:doc,'synthetic-v1','text/plain',:content,:sha,clock_timestamp()-interval '1 minute',
-                'local_test',NULL,'LOCAL TEST ONLY: remote synthetic qualification',:actor)'''),
+                'local_test',NULL,'LOCAL TEST ONLY: remote synthetic qualification',:actor,clock_timestamp())'''),
                 {'id': rid, 'cid': cid, 'doc': 'synthetic-r137-' + doc, 'content': content,
                  'sha': hashlib.sha256(content).hexdigest(), 'actor': ctx['users']['organizer']['id']})
             await s.execute(text(f'UPDATE competitions SET {pointer}=:id WHERE id=:cid'), {'id': rid, 'cid': cid})
@@ -343,8 +354,21 @@ async def main():
         else:
             raise ValueError()
     except Exception as exc:
+        diagnostic = {}
+        pending = [exc]
+        seen = set()
+        while pending:
+            error = pending.pop()
+            if id(error) in seen:
+                continue
+            seen.add(id(error))
+            for field in ('sqlstate', 'constraint_name', 'column_name', 'table_name'):
+                value = getattr(error, field, None)
+                if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_]{1,120}', value):
+                    diagnostic[field] = value
+            pending.extend(x for x in (getattr(error, 'orig', None), error.__cause__) if isinstance(x, BaseException))
         (CONTROL / 'failure.json').write_text(json.dumps({'phase': sys.argv[1],
-            'exception_type': type(exc).__name__, 'last_http_failure': report.get('last_failure'),
+            'exception_type': type(exc).__name__, 'database_diagnostic': diagnostic, 'last_http_failure': report.get('last_failure'),
             'locations': [{'file': Path(x.filename).name, 'line': x.lineno, 'function': x.name}
                           for x in traceback.extract_tb(exc.__traceback__)]}, indent=2))
         print('QUALIFICATION_ERROR=' + type(exc).__name__, file=sys.stderr)
