@@ -114,12 +114,11 @@ export function useAuthFlow({
       if (userHasRole(currentUser, "admin")) {
         setCurrentPage("dashboard");
         await loadAdminData();
-        navigate(
-          competitionLogin
-            ? "/distant-teacher"
-            : adminPostLoginDestination(location.state?.from),
-          { replace: true }
-        );
+        if (competitionLogin) {
+          navigate("/distant-teacher", { replace: true });
+        } else {
+          navigate(adminPostLoginDestination(location.state?.from), { replace: true });
+        }
       } else {
         setAdminData(EMPTY_ADMIN_DATA);
         setAdminDataLoadedAt("");

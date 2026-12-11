@@ -101,6 +101,30 @@ def permitted_closed_competition_note(path, line_no, line, lines):
     return True
 
 
+def permitted_finalizer_scope_note(path, line_no, line, lines):
+    # Recognize the precise module boundary description, not arbitrary comments.
+    if path.relative_to(ROOT).as_posix() not in {
+        "backend/app/services/competition_package_finalization.py",
+        "backend/app/services/competition_package_finalization_preview.py",
+    } or line_no != 9:
+        return False
+    if line.strip() != "separate components and are not implemented by this module.":
+        return False
+    tree = ast.parse("\n".join(lines))
+    expected = (
+        "Source-only contest package finalization candidate.\n\n"
+        "Requires an authenticated, freshly locked Workspace transaction.\n"
+        "The caller owns commit/rollback and must not hold that transaction\n"
+        "during network upload, scanning, conversion or file hashing.\n\n"
+        "Never construct VerifiedPublication from HTTP request fields.\n"
+        "The actual trusted validator and publication coordinator are\n"
+        "separate components and are not implemented by this module.\n"
+    )
+    return bool(tree.body and isinstance(tree.body[0], ast.Expr)
+        and tree.body[0].lineno == 1 and tree.body[0].end_lineno == 10
+        and ast.get_docstring(tree, clean=False) == expected)
+
+
 def main() -> None:
     matches: list[tuple[str, int, str]] = []
 
@@ -121,6 +145,8 @@ def main() -> None:
             for line_no, line in enumerate(lines, start=1):
                 if any(pattern.search(line) for pattern in PATTERNS):
                     if permitted_closed_competition_note(path, line_no, line, lines):
+                        continue
+                    if permitted_finalizer_scope_note(path, line_no, line, lines):
                         continue
                     matches.append((path.relative_to(ROOT).as_posix(), line_no, line.strip()))
 
