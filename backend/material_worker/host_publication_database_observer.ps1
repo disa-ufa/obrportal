@@ -132,9 +132,9 @@ function Assert-ObrObserverUniqueJsonKeys(
 
     for ($i = 0; $i -lt $Tokens.Count; $i++) {
 
-        $Lexeme = $Tokens[$i].Value
+        $Token = $Tokens[$i].Value
 
-        if ($Lexeme -ceq "{") {
+        if ($Token -ceq "{") {
 
             $Keys = [System.Collections.Generic.HashSet[string]]::new(
                 [StringComparer]::OrdinalIgnoreCase
@@ -142,7 +142,7 @@ function Assert-ObrObserverUniqueJsonKeys(
 
             $Scopes.Add($Keys)
         }
-        elseif ($Lexeme -ceq "}") {
+        elseif ($Token -ceq "}") {
 
             Assert-ObrObserver (
                 $Scopes.Count -gt 0
@@ -151,13 +151,13 @@ function Assert-ObrObserverUniqueJsonKeys(
             $Scopes.RemoveAt($Scopes.Count - 1)
         }
         elseif (
-            $Lexeme -ceq "[" -or
-            $Lexeme -ceq "]"
+            $Token -ceq "[" -or
+            $Token -ceq "]"
         ) {
             throw "OBSERVER_RESPONSE_ARRAY_DENIED"
         }
         elseif (
-            $Lexeme.StartsWith('"') -and
+            $Token.StartsWith('"') -and
             ($i + 1) -lt $Tokens.Count -and
             $Tokens[$i + 1].Value -ceq ":"
         ) {
@@ -166,12 +166,12 @@ function Assert-ObrObserverUniqueJsonKeys(
             ) "OBSERVER_RESPONSE_INVALID"
 
             Assert-ObrObserver (
-                $Lexeme -cmatch '^"[a-z_]+"$'
+                $Token -cmatch '^"[a-z_]+"$'
             ) "OBSERVER_JSON_PROPERTY_INVALID"
 
-            $Name = $Lexeme.Substring(
+            $Name = $Token.Substring(
                 1,
-                $Lexeme.Length - 2
+                $Token.Length - 2
             )
 
             $Current = $Scopes[$Scopes.Count - 1]

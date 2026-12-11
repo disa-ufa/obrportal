@@ -109,6 +109,11 @@ def has_safe_marker(value: str) -> bool:
 
 
 def looks_like_code_reference(path: Path, value: str) -> bool:
+    if path.suffix.lower() == ".ps1":
+        return bool(re.fullmatch(
+            r"\$[A-Za-z_]\w*(?:\[\$[A-Za-z_]\w*\])?(?:\.[A-Za-z_]\w*)*",
+            value,
+        ))
     if path.suffix.lower() not in SOURCE_CODE_EXTENSIONS:
         return False
     # Only unquoted syntax from this assignment can be a reference. Adjacent

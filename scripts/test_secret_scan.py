@@ -20,6 +20,11 @@ class SecretScannerTests(unittest.TestCase):
         self.assertEqual(scan.scan_generic_assignment(path, "const token = owner?.accessToken;", 1), [])
         self.assertTrue(scan.scan_generic_assignment(path, 'const token = "owner?.accessToken";', 1))
 
+    def test_powershell_lexer_token_is_a_reference(self):
+        path = scan.ROOT / "backend/material_worker/fixture.ps1"
+        self.assertEqual(scan.scan_generic_assignment(path, "$Token = $Tokens[$i].Value", 1), [])
+        self.assertTrue(scan.scan_generic_assignment(path, '$Token = "$Tokens[$i].Value"', 1))
+
     def test_four_reported_bypasses(self):
         cases = [
             'password = "SecretValue987654321"',
