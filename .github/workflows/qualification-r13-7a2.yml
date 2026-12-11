@@ -29,7 +29,7 @@
           "with": {
             "persist-credentials": false,
             "path": "harness",
-            "fetch-depth": 2
+            "fetch-depth": 3
           }
         },
         {
@@ -44,7 +44,7 @@
         {
           "name": "Validate source identity and scope",
           "shell": "bash",
-          "run": "set -euo pipefail\ntest \"$(git -C subject rev-parse HEAD)\" = 5e372df734c0c88088b636241d8cf5abfcdc9c35\ntest \"$(git -C subject rev-parse HEAD^{tree})\" = fd72481d2be39f2151dcaf0bcc42816e25326b34\ntest \"$(git -C harness rev-parse HEAD^)\" = 5e372df734c0c88088b636241d8cf5abfcdc9c35\ngit -C harness diff --name-only HEAD^ HEAD | python3 -c 'import sys; p=sys.stdin.read().splitlines(); assert p and all(x==\".github/workflows/qualification-r13-7a2.yml\" or x.startswith(\"qualification/r13_7a3/\") for x in p)'\npython3 -c 'import ast,pathlib; [ast.parse(p.read_text()) for p in pathlib.Path(\"harness/qualification/r13_7a3\").glob(\"*.py\")]'\n"
+          "run": "set -euo pipefail\ntest \"$(git -C subject rev-parse HEAD)\" = 5e372df734c0c88088b636241d8cf5abfcdc9c35\ntest \"$(git -C subject rev-parse HEAD^{tree})\" = fd72481d2be39f2151dcaf0bcc42816e25326b34\ntest \"$(git -C harness rev-parse HEAD^^)\" = 5e372df734c0c88088b636241d8cf5abfcdc9c35\ngit -C harness diff --name-only 5e372df734c0c88088b636241d8cf5abfcdc9c35 HEAD | python3 -c 'import sys; p=sys.stdin.read().splitlines(); assert p and all(x==\".github/workflows/qualification-r13-7a2.yml\" or x.startswith(\"qualification/r13_7a3/\") for x in p)'\npython3 -c 'import ast,pathlib; [ast.parse(p.read_text()) for p in pathlib.Path(\"harness/qualification/r13_7a3\").glob(\"*.py\")]'\n"
         },
         {
           "name": "Execute isolated targeted qualification",

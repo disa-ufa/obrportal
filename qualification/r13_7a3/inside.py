@@ -21,10 +21,10 @@ def strict():
     # Test output remains private. The public evidence is explicit per-node outcome.
     stream = io.StringIO()
     result = unittest.TextTestRunner(stream=stream, verbosity=0).run(suite)
-    failed = {t._testMethodName for t, _ in result.errors + result.failures}
+    failed = {getattr(t, '_testMethodName', str(t)) for t, _ in result.errors + result.failures}
     report = {'kind': 'unit_contract_negatives_NOT_real_scan_evidence',
               'ran': result.testsRun, 'success': result.wasSuccessful(),
-              'nodes': {n: 'FAIL' if n in failed else 'PASS' for n in names},
+              'nodes': {n: 'NOT_RUN' if result.testsRun == 0 else ('FAIL' if n in failed else 'PASS') for n in names},
               'errors': len(result.errors), 'failures': len(result.failures), 'skips': len(result.skipped)}
     Path('/control/strict.json').write_text(json.dumps(report, indent=2))
     assert result.testsRun == len(names) and not result.skipped and result.wasSuccessful()
@@ -97,4 +97,6 @@ if __name__ == '__main__':
         import re
         safe = code if isinstance(code, str) and re.fullmatch(r'[a-z_]+\.[a-z_]{1,90}', code) else type(exc).__name__
         print('QUALIFICATION_ERROR=' + safe, file=sys.stderr)
+        if isinstance(exc, ModuleNotFoundError) and re.fullmatch(r'[A-Za-z0-9_.]{1,120}', exc.name or ''):
+            print('QUALIFICATION_ERROR=missing_module.' + exc.name, file=sys.stderr)
         raise SystemExit(2)

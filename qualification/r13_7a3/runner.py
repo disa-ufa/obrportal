@@ -67,7 +67,7 @@ def execute(cid, args, data=None, timeout=180, user='1001:1001', permit_failure=
 
 
 def oneshot(image, args, mounts=(), *, data=None, namespace='none', memory='2g', timeout=240, env=None):
-    opts = ['--network', namespace, '--read-only', '--user', '1001:1001',
+    opts = ['-i', '--network', namespace, '--read-only', '--user', '1001:1001',
             '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
             '--memory', memory, '--pids-limit', '256', '--tmpfs', '/tmp:rw,nosuid,nodev,size=512m',
             '-e', 'HOME=/tmp', '-e', 'PYTHONPATH=/app:/app/material_worker']
@@ -78,7 +78,9 @@ def oneshot(image, args, mounts=(), *, data=None, namespace='none', memory='2g',
     cid = docker_create([*opts, image, *args])
     # start -a does not attach stdin unless -i is supplied.
     p = command(['docker', 'start', '-a', '-i', cid], data=data, timeout=timeout, permit_failure=True)
-    state = inspect(cid)['State']
+    container = inspect(cid)
+    assert container['Config']['OpenStdin'] is True
+    state = container['State']
     if p.returncode or state['ExitCode']:
         codes = re.findall(r'(?:PUBLICATION_EXECUTOR_ERROR=|QUALIFICATION_ERROR=)[A-Za-z0-9._:-]+', p.stderr + p.stdout)
         raise BoundaryFailure('isolated_process_exit_' + str(state['ExitCode']) + ':' + ','.join(codes))
@@ -155,14 +157,14 @@ def run(subject):
     testdocker = root / 'Dockerfile'
     testdocker.write_text(f'''FROM {NONCE}-subject
 RUN apt-get update && apt-get install -y --no-install-recommends clamav clamav-freshclam poppler-utils ffmpeg libreoffice-writer && rm -rf /var/lib/apt/lists/*
-RUN pip install aiosmtpd==1.4.6
+RUN pip install aiosmtpd==1.4.6 olefile==0.47 defusedxml==0.7.1
 COPY smtp.crt /usr/local/share/ca-certificates/r137-synthetic.crt
 RUN update-ca-certificates
 ''')
     command(['docker', 'build', '-t', NONCE + '-test', '-f', testdocker, root], timeout=900)
     image = NONCE + '-test'
-    package_info = command(['docker', 'run', '--rm', '--network', 'none', image,
-                            'sh', '-c', 'python -m pip freeze; dpkg-query -W clamav clamav-freshclam libreoffice-writer poppler-utils ffmpeg; clamscan --version']).stdout
+    package_info = command(['docker', 'run', '--rm', '--network', 'none', '-e', 'PYTHONPATH=/app:/app/material_worker', '--label', 'obr.r137=' + NONCE, image,
+                            'sh', '-ec', 'python -c "import olefile, defusedxml, package_processing"; python -m pip freeze; dpkg-query -W clamav clamav-freshclam libreoffice-writer poppler-utils ffmpeg; clamscan --version']).stdout
     record('dependencies', {'installed_versions': package_info.splitlines(),
         'images': {tag: json.loads(command(['docker', 'image', 'inspect', tag]).stdout)[0]['Id']
                    for tag in [NONCE + '-subject', image, 'postgres:16-alpine', 'redis:7-alpine']}})
