@@ -99,7 +99,9 @@ class AuthSession(FakeSession):
             self.record_attempts.append(obj)
         super().add(obj)
 
-    async def execute(self, stmt):
+    async def execute(self, stmt, parameters=None):
+        if parameters is not None:
+            return await super().execute(stmt, parameters)
         if isinstance(stmt, Update):
             return await super().execute(stmt)
         entity = stmt.column_descriptions[0].get("entity")
@@ -155,7 +157,10 @@ def configure(monkeypatch, flow, mode="eligible"):
         "public_registration_enabled": True, "email_delivery_enabled": True,
         "smtp_host": "synthetic.invalid", "smtp_port": 1,
         "email_from_address": "no-reply@example.com",
-        "smtp_use_ssl": False, "smtp_use_tls": False, "smtp_auth_username": "",
+        # Current transport requires explicit external delivery and exactly one
+        # TLS mode. The SMTP constructors below remain fake; socket guards stay on.
+        "email_delivery_transport": "smtp", "email_external_delivery_enabled": True,
+        "smtp_use_ssl": True, "smtp_use_tls": False, "smtp_auth_username": "",
     }.items():
         monkeypatch.setattr(settings, name, value)
 
@@ -447,6 +452,8 @@ async def test_registration_receipt_and_prepared_repr_hide_capability(monkeypatc
 @pytest.mark.asyncio
 @pytest.mark.parametrize("flow", FLOWS)
 async def test_token_hash_ttl_and_prior_invalidation_unchanged(monkeypatch, flow):
+    from app.services import user_password_tokens
+    monkeypatch.setattr(user_password_tokens, "utcnow", lambda: NOW)
     session = configure(monkeypatch, flow)
     # For register this also verifies a genuine new-user creation path.
     response = await call(flow, session)
@@ -454,7 +461,12 @@ async def test_token_hash_ttl_and_prior_invalidation_unchanged(monkeypatch, flow
     assert response.status == "accepted" and token.purpose == expected_purpose(flow)
     raw = session.sensitive_values[1]
     assert token.token_hash == hash_password_token(raw)
-    assert timedelta(days=6, hours=23) < token.expires_at - NOW < timedelta(days=7, hours=1)
+    expected_ttl = (
+        timedelta(minutes=settings.password_recovery_token_expire_minutes)
+        if flow == "recovery" else
+        timedelta(hours=settings.public_registration_token_expire_hours)
+    )
+    assert token.expires_at - NOW == expected_ttl
     assert token.used_at is None
 
 
@@ -512,7 +524,9 @@ class CompletionSession(FakeSession):
         self.audits = list(prior_audits)
         self.committed_audits = list(prior_audits)
 
-    async def execute(self, stmt):
+    async def execute(self, stmt, parameters=None):
+        if parameters is not None:
+            return await super().execute(stmt, parameters)
         params = stmt.compile().params
 
         if isinstance(stmt, Update):
@@ -1181,6 +1195,7 @@ def test_r4d_invalid_or_disabled_delivery_never_spawns(
     from app.services import email_delivery
 
     config = SimpleNamespace(
+        email_delivery_transport="smtp",
         email_delivery_enabled=scenario != "disabled",
         smtp_host="synthetic.invalid",
         smtp_port=1,

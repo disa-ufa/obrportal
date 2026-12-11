@@ -127,12 +127,11 @@ export function useAuthFlow({
           await completePendingEnrollmentIfNeeded();
         }
 
-        navigate(
-          competitionLogin
-            ? "/distant-teacher"
-            : getPostAuthPublicPath(currentUser),
-          { replace: true }
-        );
+        if (competitionLogin) {
+          navigate("/distant-teacher", { replace: true });
+        } else {
+          navigate(getPostAuthPublicPath(currentUser), { replace: true });
+        }
       }
     } catch (err) {
       setError(formatApiError(err, "Не удалось войти."));

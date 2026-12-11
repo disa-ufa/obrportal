@@ -37,6 +37,9 @@ class Row:
     def scalar_one_or_none(self):
         return self.value
 
+    def scalar(self):
+        return self.value
+
     def scalar_one(self):
         return self.value
 
@@ -50,6 +53,9 @@ class Row:
 class FakeSession:
     """Models I/O ordering only; does not emulate SQL isolation/locks/expiration."""
     def __init__(self, user=None, token=None):
+        # AsyncSession exposes its synchronous transaction boundary separately.
+        self.sync_session = self
+        self.pending_competition_registration = False
         self.users = {}
         if user is not None:
             self.users[user.id] = user
@@ -78,7 +84,12 @@ class FakeSession:
     def get_transaction(self):
         return self.transaction if self.active else None
 
-    async def execute(self, stmt):
+    async def execute(self, stmt, parameters=None):
+        if parameters is not None:
+            assert "FROM public.competition_registration_intents" in str(stmt)
+            assert set(parameters) == {"uid"}
+            self.active = True
+            return Row(self.pending_competition_registration)
         self.active = True
         self.events.append("read")
         if isinstance(stmt, Update):
