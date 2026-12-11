@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { createCompetitionDraftApi } from '../frontend/src/api/competitionDraft.mjs';
+import { createCompetitionWorkspaceApi } from '../frontend/src/api/competitionWorkspace.mjs';
+import { createCompetitionEntryApi } from '../frontend/src/api/competitionEntry.mjs';
 import { COMPETITION_CABINET_ENABLED } from '../frontend/src/api/competitionActivation.mjs';
 
 const source = fs.readFileSync(new URL('../frontend/src/api/client.js', import.meta.url), 'utf8');
@@ -16,9 +18,11 @@ function load(text) {
   // Request/response handling is executed unchanged from the real source.
   const context = vm.createContext({ FormData, Blob, URL, URLSearchParams, AbortController, DOMException,
     Event, setTimeout, clearTimeout, sessionStorage:storage(), localStorage:storage(), window:new EventTarget(),
-    createCompetitionDraftApi, COMPETITION_CABINET_ENABLED,
+    createCompetitionDraftApi, createCompetitionWorkspaceApi, createCompetitionEntryApi, COMPETITION_CABINET_ENABLED,
     __env:{PROD:true}, fetch:async()=>{throw Error('Unexpected fetch')} });
   const imports = [
+    'import { createCompetitionWorkspaceApi } from "./competitionWorkspace.mjs";',
+    'import { createCompetitionEntryApi } from "./competitionEntry.mjs";',
     'import { createCompetitionDraftApi } from "./competitionDraft.mjs";',
     'import { COMPETITION_CABINET_ENABLED } from "./competitionActivation.mjs";',
   ];

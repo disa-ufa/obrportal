@@ -1,4 +1,6 @@
 import { BookOpen } from "lucide-react";
+import { useLocation } from "react-router-dom";
+import { CompetitionLandingContext } from "./CompetitionLandingContext";
 import { userHasRole } from "../../utils/adminState";
 import { AuthenticatedUserMenu } from "./AuthenticatedUserMenu";
 import { GuestAuthActions } from "./GuestAuthActions";
@@ -6,7 +8,6 @@ import { GuestAuthActions } from "./GuestAuthActions";
 const PUBLIC_NAV_ITEMS = [
   { key: "home", label: "Главная" },
   { key: "catalog", label: "Программы" },
-  { key: "distant-teacher", label: "Дистанционный учитель" },
   { key: "organization-info", label: "О центре" },
   { key: "faq", label: "Помощь" },
 ];
@@ -29,6 +30,7 @@ function getPublicShellNavigationStats({
   const allKnownKeys = [
     ...new Set([
       ...primaryKeys,
+      "distant-teacher",
       ...footerKeys,
       "dashboard",
       "organization",
@@ -201,6 +203,48 @@ function Logo({ onClick }) {
   );
 }
 
+export function PortalPrimaryNavigation({
+  currentPage,
+  onPageChange,
+  mobile = false,
+  className = "",
+}) {
+  if (mobile) {
+    return (
+        <div className="portal-container flex gap-2 overflow-x-auto pb-3 lg:hidden">
+          {PUBLIC_NAV_ITEMS.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => onPageChange(item.key)}
+              className={`shrink-0 rounded-lg px-3 py-2 text-sm font-bold transition ${
+                getPublicNavActiveState(item.key, currentPage)
+                  ? "bg-blue-700 text-white"
+                  : "bg-white text-slate-700 ring-1 ring-slate-200"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+    );
+  }
+
+  return (
+          <nav className={`hidden items-center gap-6 lg:flex ${className}`} aria-label="Публичная навигация">
+            {PUBLIC_NAV_ITEMS.map((item) => (
+              <NavButton
+                key={item.key}
+                active={getPublicNavActiveState(item.key, currentPage)}
+                onClick={() => onPageChange(item.key)}
+              >
+                {item.label}
+              </NavButton>
+            ))}
+          </nav>
+  );
+}
+
 export function PublicShell({
   user,
   isAdmin,
@@ -211,6 +255,45 @@ export function PublicShell({
   publicRegistrationEnabled,
   children,
 }) {
+  const { pathname } = useLocation();
+
+  const isCompetitionLanding =
+    currentPage === "distant-teacher" &&
+    /^\/distant-teacher\/?$/.test(pathname);
+
+  const isCompetitionAuth =
+    /^\/distant-teacher\/(?:login|register|set-password|forgot-password|reset-password)\/?$/.test(pathname);
+
+  if (isCompetitionAuth) {
+    return (
+      <main
+        className="min-h-screen"
+        data-competition-auth-shell="true"
+      >
+        {children}
+      </main>
+    );
+  }
+
+  if (isCompetitionLanding) {
+    return (
+      <CompetitionLandingContext.Provider
+        value={{
+          registrationEnabled: Boolean(publicRegistrationEnabled),
+          onPageChange,
+        }}
+      >
+        <main
+          id="dt-site-top"
+          className="dt-site min-h-screen"
+          data-competition-landing="true"
+        >
+          {children}
+        </main>
+      </CompetitionLandingContext.Provider>
+    );
+  }
+
   const publicShellNavigationStats = getPublicShellNavigationStats({
     user,
     isAdmin,
@@ -228,17 +311,10 @@ export function PublicShell({
         <div className="portal-container flex min-h-[68px] items-center justify-between gap-4">
           <Logo onClick={() => onPageChange("home")} />
 
-          <nav className="hidden items-center gap-6 lg:flex" aria-label="Публичная навигация">
-            {PUBLIC_NAV_ITEMS.map((item) => (
-              <NavButton
-                key={item.key}
-                active={getPublicNavActiveState(item.key, currentPage)}
-                onClick={() => onPageChange(item.key)}
-              >
-                {item.label}
-              </NavButton>
-            ))}
-          </nav>
+          <PortalPrimaryNavigation
+            currentPage={currentPage}
+            onPageChange={onPageChange}
+          />
 
           <div
             data-testid="public-header-auth-actions"
@@ -275,22 +351,11 @@ export function PublicShell({
           </div>
         </div>
 
-        <div className="portal-container flex gap-2 overflow-x-auto pb-3 lg:hidden">
-          {PUBLIC_NAV_ITEMS.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              onClick={() => onPageChange(item.key)}
-              className={`shrink-0 rounded-lg px-3 py-2 text-sm font-bold transition ${
-                getPublicNavActiveState(item.key, currentPage)
-                  ? "bg-blue-700 text-white"
-                  : "bg-white text-slate-700 ring-1 ring-slate-200"
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
+        <PortalPrimaryNavigation
+          currentPage={currentPage}
+          onPageChange={onPageChange}
+          mobile
+        />
       </header>
 
       <div hidden aria-hidden="true">

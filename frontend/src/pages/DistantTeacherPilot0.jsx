@@ -19,7 +19,7 @@ export default function DistantTeacherPilot0() {
           <p className="mt-3 text-sm leading-6">PILOT-0 работает только локально. Все данные — демонстрация в памяти вкладки; после обновления страницы они исчезнут.</p>
         </header>
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-white p-5 ring-1 ring-slate-200">
-          <div><p className="text-xs font-bold uppercase tracking-widest text-blue-700">Дистанционный учитель · PILOT-0</p>
+          <div><p className="text-xs font-bold uppercase tracking-widest text-blue-700">Учитель дистанционного образования · PILOT-0</p>
             <p className="mt-2 text-sm text-slate-600">Анкета → тестовый черновик → согласие → материалы → просмотр</p></div>
           <Link to="/distant-teacher/participant?demo=pilot-0" className="rounded-xl bg-blue-700 px-5 py-3 text-sm font-bold text-white hover:bg-blue-800">Заполнить тестовую анкету</Link>
         </div>

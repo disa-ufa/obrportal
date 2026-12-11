@@ -17,9 +17,24 @@ class MigrationTests(unittest.TestCase):
         config=Config()
         config.set_main_option('script_location',str(ROOT/'alembic'))
         scripts=ScriptDirectory.from_config(config)
-        self.assertEqual(scripts.get_heads(),['20261126_membership_reopen_guard'])
+        self.assertEqual(scripts.get_heads(),['20261204_reg3c_local'])
         self.assertEqual(scripts.get_bases(),['0001_initial_stage6'])
-        self.assertEqual(len(list(scripts.walk_revisions())),60)
+        self.assertEqual(len(list(scripts.walk_revisions())),67)
+        previous = '20261126_membership_reopen_guard'
+        for revision in (
+            '20261201_competition_local_v1',
+            '20261202_expert_appointment',
+            '20261203_competition_reg_intent',
+            '20261203_reg_attempt_history',
+            '20261204_competition_rules',
+            '20261204_registration_consent',
+            '20261204_reg3c_local',
+        ):
+            self.assertEqual(
+                scripts.get_revision(revision).down_revision,
+                previous,
+            )
+            previous = revision
         self.assertEqual(
             scripts.get_revision('20261126_membership_reopen_guard').down_revision,
             '20261125_mintrud_ext_receipt'

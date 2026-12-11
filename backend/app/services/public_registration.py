@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import timedelta
 from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.security import get_password_hash
 from app.models.base import utcnow
 from app.models.learner_profile import LearnerProfile
@@ -28,6 +30,7 @@ from app.services.learner_profile_fields import (
 from app.services.user_password_tokens import (
     CreatedUserPasswordToken,
     create_user_password_token,
+    has_pending_competition_registration,
 )
 
 
@@ -77,6 +80,7 @@ class PreparedPublicRegistration:
     profile: LearnerProfile | None = None
     created_token: CreatedUserPasswordToken | None = None
     learner_role_assigned: bool = False
+    delivery_receipt: object | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -146,6 +150,7 @@ async def _get_user_by_email(
 ) -> User | None:
     result = await session.execute(
         select(User).where(User.email == email)
+        .with_for_update().execution_options(populate_existing=True)
     )
     return result.scalar_one_or_none()
 
@@ -317,6 +322,11 @@ async def prepare_public_registration(
             user=existing_user,
         )
 
+    if existing_user is not None and await has_pending_competition_registration(
+        session, user_id=existing_user.id,
+    ):
+        return PreparedPublicRegistration(outcome=PUBLIC_REGISTRATION_OUTCOME_IDENTITY_CONFLICT)
+
     phone_owner = await _get_phone_owner(
         session,
         phone=data.phone,
@@ -376,6 +386,7 @@ async def prepare_public_registration(
         created_token = await create_user_password_token(
             session,
             user=user,
+            expires_delta=timedelta(hours=settings.public_registration_token_expire_hours),
             delivery_target_email=user.email,
         )
 
@@ -489,6 +500,7 @@ async def prepare_public_registration(
     created_token = await create_user_password_token(
         session,
         user=existing_user,
+        expires_delta=timedelta(hours=settings.public_registration_token_expire_hours),
         delivery_target_email=existing_user.email,
     )
 
@@ -525,6 +537,9 @@ async def prepare_public_registration_resend(
     if user is None or user.is_active:
         return PreparedPublicRegistrationResend()
 
+    if await has_pending_competition_registration(session, user_id=user.id):
+        return PreparedPublicRegistrationResend()
+
     profile = await _get_learner_profile(
         session,
         user_id=user.id,
@@ -556,6 +571,7 @@ async def prepare_public_registration_resend(
     created_token = await create_user_password_token(
         session,
         user=user,
+        expires_delta=timedelta(hours=settings.public_registration_token_expire_hours),
         delivery_target_email=user.email,
     )
 

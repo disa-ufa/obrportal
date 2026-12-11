@@ -1,7 +1,9 @@
+import { CompetitionWorkspace, useCompetitionWorkspace } from "./CompetitionWorkspace";
 import { DistantTeacherParticipantForm } from "./DistantTeacherParticipantForm";
+import { DistantTeacherEntryStatus } from "./DistantTeacherEntryStatus";
 import { competitionDraftApi } from "../api/client";
 import { COMPETITION_CABINET_ENABLED } from "../api/competitionActivation.mjs";
-import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
+import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { userHasRole } from "../utils/adminState";
 import { DistantTeacherPage } from "./DistantTeacherPage";
 import { DistantTeacherPilotParticipant, DistantTeacherPilotReview } from "./DistantTeacherPilotParticipant";
@@ -66,7 +68,7 @@ function RulesPage() {
   );
 }
 
-function ParticipantPage({ user, pilotSession }) {
+function ParticipantPage({ user, pilotSession, initializingAuth }) {
   if (pilotSession) {
     return (
       <Section
@@ -76,6 +78,10 @@ function ParticipantPage({ user, pilotSession }) {
         <DistantTeacherPilotParticipant session={pilotSession} />
       </Section>
     );
+  }
+
+  if (initializingAuth) {
+    return <Section title="Участие в конкурсе" description="Проверяем авторизацию…" />;
   }
 
   if (!user) {
@@ -113,14 +119,7 @@ function ParticipantPage({ user, pilotSession }) {
       title="Участие в конкурсе"
       description="Вы вошли в ОбрПортал. Учетная запись и конкурсная заявка — разные сущности."
     >
-      <Notice
-        title="Оформление конкурсных заявок пока недоступно"
-        description="Проверка заявок и их сохранение пока не подключены к работающему интерфейсу конкурса. Статус вашей возможной заявки неизвестен: вход в портал не подтверждает участие."
-      >
-        <p className="mt-3 text-sm leading-7 text-slate-600">
-          Анкета, согласия и загрузка конкурсных материалов пока отключены. Никакие данные заявки на этой странице не отправляются.
-        </p>
-      </Notice>
+      <DistantTeacherEntryStatus user={user} />
       <div className="mt-6 rounded-2xl border border-slate-200 p-5">
         <h2 className="text-lg font-bold text-slate-900">Ваша учетная запись ОбрПортала</h2>
         <dl className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -232,10 +231,18 @@ function CompetitionNotFound() {
 export function DistantTeacherModule({ user, isAdmin, initializingAuth = false, pilotSession = null }) {
   const { pathname } = useLocation();
   const isLanding = /^\/distant-teacher\/?$/.test(pathname);
+  const workspaceEnabled = useCompetitionWorkspace();
+  if (workspaceEnabled && !pilotSession) return (
+    <CompetitionWorkspace
+      user={user}
+      isAdmin={isAdmin}
+      initializingAuth={initializingAuth}
+    />
+  );
   return (
     <div className="space-y-6">
       {!isLanding && <nav
-        aria-label="Навигация конкурса Дистанционный учитель"
+        aria-label="Навигация конкурса Учитель дистанционного образования"
         className="flex gap-2 overflow-x-auto rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200"
       >
         {NAV_ITEMS.filter((item) =>
@@ -261,20 +268,20 @@ export function DistantTeacherModule({ user, isAdmin, initializingAuth = false, 
 
       <Routes>
         <Route index element={
-          pilotSession || initializingAuth || !user ? (
-            <DistantTeacherPage user={user} isAdmin={isAdmin} initializingAuth={initializingAuth} pilotSession={pilotSession} />
-          ) : (
-            <Navigate
-              replace
-              to={isAdmin ? "/distant-teacher/committee" : userHasRole(user, "competition_expert") ? "/distant-teacher/expert" : "/distant-teacher/participant"}
-            />
-          )
+          <DistantTeacherPage
+            user={user}
+            isAdmin={isAdmin}
+            initializingAuth={initializingAuth}
+            pilotSession={pilotSession}
+            workspaceMode={!pilotSession}
+            workspaceAccess={null}
+          />
         } />
         <Route path="about" element={<DistantTeacherPage user={user} isAdmin={isAdmin} pilotSession={pilotSession} />} />
         <Route path="rules" element={<RulesPage />} />
         <Route
           path="participant"
-          element={<ParticipantPage user={user} pilotSession={pilotSession} />}
+          element={<ParticipantPage user={user} pilotSession={pilotSession} initializingAuth={initializingAuth} />}
         />
         <Route
           path="expert"

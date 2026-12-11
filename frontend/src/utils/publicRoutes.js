@@ -53,9 +53,47 @@ export function ensureMetaDescriptionTag() {
 }
 
 export function buildPublicMeta(pathname) {
+  if (/^\/distant-teacher\/forgot-password\/?$/.test(pathname)) {
+    return {
+      title: "Восстановление пароля — Учитель дистанционного образования",
+      description: "Восстановление пароля единой учётной записи участника конкурса.",
+    };
+  }
+
+  if (/^\/distant-teacher\/reset-password\/?$/.test(pathname)) {
+    return {
+      title: "Новый пароль — Учитель дистанционного образования",
+      description: "Установка нового пароля по одноразовой ссылке восстановления.",
+    };
+  }
+
+  if (/^\/distant-teacher\/set-password\/?$/.test(pathname)) {
+    return {
+      title: "Установка пароля — Учитель дистанционного образования",
+      description: "Подтверждение электронной почты участника конкурса.",
+    };
+  }
+  if (/^\/distant-teacher\/register\/?$/.test(pathname)) {
+    return {
+      title: "Регистрация участника — Учитель дистанционного образования",
+      description: "Регистрация участника республиканского конкурса.",
+    };
+  }
+  if (/^\/distant-teacher\/login\/?$/.test(pathname)) {
+    return {
+      title: "Вход в личный кабинет конкурса — Учитель дистанционного образования",
+      description: "Вход в личный кабинет участника республиканского конкурса.",
+    };
+  }
+  if (pathname === "/distant-teacher" || pathname === "/distant-teacher/") {
+    return {
+      title: "Учитель дистанционного образования — Республиканский конкурс",
+      description: "Республиканский конкурс инновационного опыта педагогических работников. Условия участия, сроки, документы и личный кабинет конкурса.",
+    };
+  }
   if (pathname === "/distant-teacher" || pathname.startsWith("/distant-teacher/")) {
     return {
-      title: "Дистанционный учитель — ОбрПортал",
+      title: "Учитель дистанционного образования — ОбрПортал",
       description: "Республиканский конкурс. Подача заявок пока недоступна.",
     };
   }
@@ -206,12 +244,12 @@ export function buildPublicMeta(pathname) {
 }
 
 export const PUBLIC_ROUTE_META_DIAGNOSTIC_CASES = [
-  { pathname: "/distant-teacher", expectedPage: "distant-teacher", expectedTitle: "Дистанционный учитель — ОбрПортал" },
-  { pathname: "/distant-teacher/about", expectedPage: "distant-teacher", expectedTitle: "Дистанционный учитель — ОбрПортал" },
-  { pathname: "/distant-teacher/rules", expectedPage: "distant-teacher", expectedTitle: "Дистанционный учитель — ОбрПортал" },
-  { pathname: "/distant-teacher/participant", expectedPage: "distant-teacher", expectedTitle: "Дистанционный учитель — ОбрПортал" },
-  { pathname: "/distant-teacher/expert", expectedPage: "distant-teacher", expectedTitle: "Дистанционный учитель — ОбрПортал" },
-  { pathname: "/distant-teacher/committee", expectedPage: "distant-teacher", expectedTitle: "Дистанционный учитель — ОбрПортал" },
+  { pathname: "/distant-teacher", expectedPage: "distant-teacher", expectedTitle: "Учитель дистанционного образования — Республиканский конкурс" },
+  { pathname: "/distant-teacher/about", expectedPage: "distant-teacher", expectedTitle: "Учитель дистанционного образования — ОбрПортал" },
+  { pathname: "/distant-teacher/rules", expectedPage: "distant-teacher", expectedTitle: "Учитель дистанционного образования — ОбрПортал" },
+  { pathname: "/distant-teacher/participant", expectedPage: "distant-teacher", expectedTitle: "Учитель дистанционного образования — ОбрПортал" },
+  { pathname: "/distant-teacher/expert", expectedPage: "distant-teacher", expectedTitle: "Учитель дистанционного образования — ОбрПортал" },
+  { pathname: "/distant-teacher/committee", expectedPage: "distant-teacher", expectedTitle: "Учитель дистанционного образования — ОбрПортал" },
   { pathname: "/", expectedPage: "home", expectedTitle: "ОбрПортал — Единый образовательный портал" },
   { pathname: "/catalog", expectedPage: "catalog", expectedTitle: "Каталог программ — ОбрПортал" },
   { pathname: "/courses/__missing_routes_meta_course__", expectedPage: "course-detail", expectedTitle: "Карточка курса — ОбрПортал" },

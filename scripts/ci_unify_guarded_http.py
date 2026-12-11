@@ -203,7 +203,10 @@ def guarded_http_groups(image: str) -> None:
             app_exec('mkdir','-p','/tmp/private')
             wait(['exec',app,'curl','-fsS','--max-time','3','http://127.0.0.1:9000/minio/health/live'])
             app_exec('python','-B','-m','alembic','upgrade','head',timeout=240)
-            if sql(db,'SELECT version_num FROM alembic_version')!='20261126_membership_reopen_guard':raise RuntimeError('GUARDED_ALEMBIC_HEAD')
+            actual_revision = sql(db,'SELECT version_num FROM alembic_version')
+            if actual_revision != '20261204_reg3c_local':
+                raise RuntimeError('GUARDED_ALEMBIC_HEAD')
+            print('GUARDED_ALEMBIC_HEAD=PASS:20261204_reg3c_local',flush=True)
             for module in ('seed','seed_admin','seed_demo_user'):
                 app_exec('python','-B','-m','app.db.'+module)
             if db=='regression_test':app_exec('python','-B','-m','app.db.seed_demo_organization')

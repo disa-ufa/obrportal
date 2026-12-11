@@ -67,7 +67,7 @@ def test_legacy_reapproval_batch_download_repeat_history_and_no_external_transit
                 ))).scalar_one() is True
                 assert (await connection.execute(text(
                     "SELECT version_num FROM alembic_version"
-                ))).scalar_one() == "20261126_membership_reopen_guard"
+                ))).scalar_one() == "20261204_reg3c_local"
                 await connection.rollback()
         finally:
             await engine.dispose()

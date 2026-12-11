@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from hashlib import sha256
 from secrets import token_urlsafe
 from urllib.parse import urlencode
 
-from sqlalchemy import select, update
+from sqlalchemy import select, update, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.base import utcnow
@@ -16,11 +16,13 @@ from app.models.user_password_token import UserPasswordToken
 
 USER_PASSWORD_TOKEN_PURPOSE_INITIAL_PASSWORD_SETUP = "initial_password_setup"
 USER_PASSWORD_TOKEN_PURPOSE_PASSWORD_RESET = "password_reset"
+USER_PASSWORD_TOKEN_PURPOSE_COMPETITION_SETUP = "competition_initial_password_setup"
 
 USER_PASSWORD_TOKEN_PURPOSES = frozenset(
     {
         USER_PASSWORD_TOKEN_PURPOSE_INITIAL_PASSWORD_SETUP,
         USER_PASSWORD_TOKEN_PURPOSE_PASSWORD_RESET,
+        USER_PASSWORD_TOKEN_PURPOSE_COMPETITION_SETUP,
     }
 )
 
@@ -32,7 +34,7 @@ class CreatedUserPasswordToken:
     """Created DB token record and raw token value that can be sent to the user once."""
 
     record: UserPasswordToken
-    raw_token: str
+    raw_token: str = field(repr=False)
 
 
 def generate_raw_password_token() -> str:
@@ -141,6 +143,19 @@ async def create_user_password_token(
     """
 
     normalized_purpose = normalize_user_password_token_purpose(purpose)
+    # Snapshot caller intent before the lock can refresh this identity-map object.
+    expected_id, expected_email = user.id, user.email
+    # Serialize issuance with credential writers, then use the committed row,
+    # not a stale identity-map copy observed before waiting for that lock.
+    locked = (await session.execute(
+        select(User).where(User.id == expected_id).with_for_update()
+        .execution_options(populate_existing=True)
+    )).scalar_one_or_none()
+    if (locked is None or locked.email != expected_email
+            or (delivery_target_email is not None and delivery_target_email != locked.email)
+            or (normalized_purpose == USER_PASSWORD_TOKEN_PURPOSE_PASSWORD_RESET and not locked.is_active)):
+        raise ValueError("Password token subject changed or is no longer eligible.")
+    user = locked
     current_time = now or utcnow()
 
     if expires_delta.total_seconds() <= 0:
@@ -211,3 +226,24 @@ async def mark_user_password_token_used(
     await session.flush()
 
     return record
+
+
+async def invalidate_all_user_password_tokens(session, *, user_id: str) -> None:
+    """Invalidate all unused purposes; caller holds the account row lock."""
+    current_time = utcnow()
+    await session.execute(
+        update(UserPasswordToken)
+        .where(UserPasswordToken.user_id == user_id,
+               UserPasswordToken.used_at.is_(None))
+        .values(used_at=current_time, updated_at=current_time)
+    )
+
+
+async def has_pending_competition_registration(session, *, user_id: str) -> bool:
+    result = await session.execute(text("""
+        SELECT EXISTS (
+            SELECT 1 FROM public.competition_registration_intents
+            WHERE user_id = :uid AND status = 'awaiting_email'
+        )
+    """), {"uid": user_id})
+    return bool(result.scalar())

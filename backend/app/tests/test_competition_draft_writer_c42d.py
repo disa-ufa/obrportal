@@ -28,7 +28,10 @@ class WriterTests(unittest.IsolatedAsyncioTestCase):
         return SimpleNamespace(scalar_one_or_none=lambda: value)
 
     async def save(self, facts=None, application=None, version=None):
-        with patch.object(w, 'load_context', AsyncMock(return_value=(facts or self.facts, application))):
+        with patch.object(w, 'load_context', AsyncMock(return_value=(facts or self.facts, application))), \
+             patch.object(w, 'load_submitted_registration', AsyncMock(return_value=None)):
+            # This executor fixture exercises legacy drafts; registration query
+            # behavior is exercised independently with real SQL and scoped doubles.
             return await w.save_draft(self.session, actor_id='u-1', changes={'position':'Учитель'},
                 expected_version=version, idempotency_key='ABCDEF1234567890')
 

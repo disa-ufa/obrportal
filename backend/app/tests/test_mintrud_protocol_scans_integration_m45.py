@@ -24,7 +24,8 @@ from app.services.mintrud_protocol_signing import snapshot_digest
 
 BASE='http://127.0.0.1:8011/api/v1/admin/mintrud/protocol-drafts'
 ACTOR=str(uuid.uuid4());DENIED=str(uuid.uuid4())
-TOKEN=create_access_token(ACTOR);BADTOKEN=create_access_token(DENIED)
+FIXTURE_PASSWORD_HASH="unused"
+TOKEN=create_access_token(ACTOR,hashed_password=FIXTURE_PASSWORD_HASH);BADTOKEN=create_access_token(DENIED,hashed_password=FIXTURE_PASSWORD_HASH)
 pdf=io.BytesIO();c=canvas.Canvas(pdf);c.drawString(50,750,'Synthetic signed protocol scan');c.showPage();c.save();PDF=pdf.getvalue()
 png=io.BytesIO();Image.new('RGB',(16,16),'white').save(png,format='PNG');PNG=png.getvalue()
 jpg=io.BytesIO();Image.new('RGB',(16,16),'white').save(jpg,format='JPEG');JPG=jpg.getvalue()
@@ -49,7 +50,7 @@ def download(pid,token=TOKEN):
 @pytest.fixture(scope='session',autouse=True)
 def server():
  async def seed(s):
-  s.add_all([User(id=ACTOR,email=ACTOR+'@synthetic.test',hashed_password='unused'),User(id=DENIED,email=DENIED+'@synthetic.test',hashed_password='unused')]);await s.flush()
+  s.add_all([User(id=ACTOR,email=ACTOR+'@synthetic.test',hashed_password=FIXTURE_PASSWORD_HASH),User(id=DENIED,email=DENIED+'@synthetic.test',hashed_password=FIXTURE_PASSWORD_HASH)]);await s.flush()
   r=Role(code='m45-'+uuid.uuid4().hex,name='Synthetic');s.add(r);await s.flush();s.add(UserRole(user_id=ACTOR,role_id=r.id))
   for code in ['mintrud.read','mintrud.write']:
    p=await s.scalar(select(Permission).where(Permission.code==code))

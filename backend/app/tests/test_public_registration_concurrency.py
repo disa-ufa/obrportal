@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from app.api.v1 import auth as auth_api
+from app.services.public_registration import PreparedPublicRegistration
 
 
 class FakeSession:
@@ -39,9 +40,10 @@ def registration_data() -> SimpleNamespace:
     )
 
 
-def prepared_registration() -> SimpleNamespace:
-    return SimpleNamespace(
+def prepared_registration() -> PreparedPublicRegistration:
+    return PreparedPublicRegistration(
         outcome="user_created",
+        created_token=None,  # This transaction fixture has no mail intent.
         user=SimpleNamespace(id="user-1"),
     )
 
@@ -83,7 +85,10 @@ async def test_registration_transaction_commits_success(
         )
     )
 
-    assert result is prepared
+    # The immutable result is replaced to attach its post-commit receipt.
+    assert result == prepared
+    assert result.user is prepared.user
+    assert result.delivery_receipt is None
     assert session.commit_calls == 1
     assert session.rollback_calls == 0
     assert [

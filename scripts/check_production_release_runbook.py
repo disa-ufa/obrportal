@@ -7,6 +7,10 @@ ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / "docs" / "production-release-runbook.md"
 
 REQUIRED_MARKERS = [
+    "Entry Status ACL release gate",
+    "python scripts/check_release_candidate.py --accept-release",
+    "CI success is not target ACL evidence",
+    "Missing target ACL verification blocks release",
     "# Production release runbook",
     "Status: accepted",
     "Stage: 11.4",

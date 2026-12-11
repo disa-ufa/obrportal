@@ -163,7 +163,9 @@ async def test_http_document_crud_and_permissions_in_fresh_owner(env):
     app.add_api_route('/documents',admin.create_admin_document,methods=['POST'])
     app.add_api_route('/documents/{document_id}',admin.update_admin_document,methods=['PATCH'])
     app.add_api_route('/documents/{document_id}',admin.delete_admin_document,methods=['DELETE'])
-    headers={'Authorization':'Bearer '+create_access_token(uid)}
+    async with maker() as credentials:
+        credential_hash = (await credentials.get(User, uid)).hashed_password
+    headers={'Authorization':'Bearer '+create_access_token(uid,hashed_password=credential_hash)}
     payload={'user_id':uid,'title':'HTTP draft','document_type':'certificate','status':'draft','document_number':uuid4().hex}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://synthetic') as client:
         assert (await client.post('/documents',data=payload,headers=headers)).status_code==403
@@ -189,7 +191,9 @@ async def test_profile_http_waits_for_mintrud_action_scope(env):
     from app.models.learner_profile import LearnerProfile
     e,maker,data=env;uid=data[0][0]
     app=FastAPI();app.add_api_route('/profile',update_account_learner_profile,methods=['PATCH'])
-    headers={'Authorization':'Bearer '+create_access_token(uid)}
+    async with maker() as credentials:
+        credential_hash = (await credentials.get(User, uid)).hashed_password
+    headers={'Authorization':'Bearer '+create_access_token(uid,hashed_password=credential_hash)}
     async with maker() as reader:
         await begin(session=reader,mode='shared')
         await acquire_discovered_registry_action_scope(session=reader,actor_id=data[1][0],registry='mintrud',obligation_ids=(data[0][5][1],))

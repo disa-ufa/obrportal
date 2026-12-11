@@ -1,4 +1,9 @@
 services:
+  backend:
+    labels:
+      obrportal.ci.auth-launch-target: "true"
+    volumes:
+      - ./frontend:/frontend:ro
   minio:
     image: obrportal-minio-ci:release-2025-10-15
     pull_policy: build

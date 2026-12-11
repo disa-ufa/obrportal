@@ -5,7 +5,7 @@ Requires the reviewed membership and C42C receipt schemas before activation.
 No engine, connection, environment feature flag, or automatic activation.
 """
 from uuid import uuid4
-from sqlalchemy import select, update, func
+from sqlalchemy import select, update, func, text
 from app.models.user import User
 from app.models.competition import Competition, CompetitionApplication as Application
 from app.models.competition_audit import CompetitionApplicationEvent
@@ -85,10 +85,119 @@ async def read_draft(session, *, actor_id):
     return snapshot(application) if application else None
 
 
+async def load_submitted_registration(
+    session, *, competition_id, user_id, lock=False
+):
+    statement = """
+        SELECT
+            r.membership_id,
+            r.last_name,
+            r.first_name,
+            r.middle_name,
+            r.email,
+            r.phone,
+            r.position,
+            r.organization_name,
+            r.municipality,
+            r.accepted_at,
+            r.submitted_at,
+            m.role_code,
+            m.state AS membership_state
+        FROM public.competition_registration_intents r
+        LEFT JOIN public.competition_memberships m
+          ON m.id = r.membership_id
+         AND m.competition_id = r.competition_id
+         AND m.user_id = r.user_id
+        WHERE r.competition_id = :cid
+          AND r.user_id = :uid
+          AND r.status = 'submitted'
+        LIMIT 2
+    """
+
+    if lock:
+        statement += " FOR UPDATE OF r"
+
+    result = await session.execute(
+        text(statement),
+        {"cid": competition_id, "uid": user_id},
+    )
+
+    forms = result.mappings().all()
+
+    if not forms:
+        return None
+
+    if len(forms) != 1:
+        raise CompetitionValidationError(
+            "registration.source_ambiguous"
+        )
+
+    form = dict(forms[0])
+
+    if (
+        form["membership_id"] is None
+        or form["role_code"] != "competition_participant"
+        or form["submitted_at"] is None
+        or form["accepted_at"] is None
+    ):
+        raise CompetitionValidationError(
+            "registration.source_invalid"
+        )
+
+    for field, maximum in (
+        ("position", 255),
+        ("organization_name", 512),
+        ("municipality", 255),
+        ("last_name", 128),
+        ("first_name", 128),
+        ("email", 320),
+    ):
+        value = form[field]
+
+        if (
+            not isinstance(value, str)
+            or not value.strip()
+            or len(value) > maximum
+        ):
+            raise CompetitionValidationError(
+                "registration.source_invalid"
+            )
+
+    form["full_name"] = " ".join(
+        value.strip()
+        for value in (
+            form["last_name"],
+            form["first_name"],
+            form["middle_name"],
+        )
+        if isinstance(value, str) and value.strip()
+    )
+
+    if not form["full_name"] or len(form["full_name"]) > 255:
+        raise CompetitionValidationError(
+            "registration.source_invalid"
+        )
+
+    return form
+
+
 async def save_draft(session, *, actor_id, changes, expected_version, idempotency_key):
     """Execute inside caller's transaction; never commit an intermediate state."""
     facts, application = await load_context(session, actor_id)
     check_access(facts)
+
+    registration = await load_submitted_registration(
+        session,
+        competition_id=facts.competition_id,
+        user_id=facts.user_id,
+        lock=True,
+    )
+
+    if registration is not None:
+        raise CompetitionValidationError(
+            "draft.registration_fields_locked"
+        )
+
     identity = make_draft_request_identity(competition_id=facts.competition_id,
         user_id=facts.user_id, changes=changes, expected_version=expected_version,
         idempotency_key=idempotency_key)

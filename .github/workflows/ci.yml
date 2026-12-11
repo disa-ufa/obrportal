@@ -305,7 +305,7 @@ jobs:
       - name: Run backend pytest
         run: |
           docker compose exec -T -e MINTRUD_CATALOG_TEST_DATABASE_URL=postgresql+asyncpg://obrportal:obrportal_password@postgres:5432/obrportal backend pytest app/tests/test_mintrud_catalog_cli.py -q
-          docker compose exec -T backend pytest app/tests -q \
+          python scripts/ci_auth_postgres.py --runner-container "$(docker compose ps -q backend)" --evidence runner-evidence/auth-pg -- app/tests -q \
             --ignore=app/tests/test_registry_catalog_policy_fence_pg.py \
             --ignore=app/tests/test_catalog_writers_pg.py \
             --ignore=app/tests/test_document_writers_pg.py \
@@ -352,6 +352,32 @@ jobs:
             --deselect=app/tests/test_auth_rbac_admin_api.py::test_public_can_verify_published_generated_completion_pdf \
             --deselect=app/tests/test_learner_documents_backend_api_contract.py::test_learner_documents_contract_fields_filters_and_public_verification \
             --deselect=app/tests/test_learner_documents_backend_api_contract.py::test_learner_document_download_rejects_foreign_learner
+
+      - name: Preserve authorized auth PostgreSQL evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: authorized-auth-pg-evidence
+          path: runner-evidence/auth-pg
+          if-no-files-found: warn
+
+      - name: Qualify Entry Status ACL policy
+        timeout-minutes: 5
+        run: |
+          python scripts/test_competition_entry_release_acl.py
+          python scripts/ci_competition_entry_acl.py --image postgres:16-alpine --evidence runner-evidence/competition-entry-acl
+
+      - name: Clean up Entry Status ACL qualification
+        if: always()
+        run: python scripts/ci_competition_entry_acl.py --evidence runner-evidence/competition-entry-acl --cleanup-only
+
+      - name: Preserve Entry Status ACL diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: competition-entry-acl-evidence
+          path: runner-evidence/competition-entry-acl
+          if-no-files-found: warn
 
       - name: Run isolated registry PostgreSQL and HTTP regressions
         run: |

@@ -309,6 +309,8 @@ async def http_contract(env, monkeypatch):
 
     async with maker() as s:
         existing_email = (await s.get(User, data[0][0])).email
+        credential_hashes = {uid: (await s.get(User, uid)).hashed_password
+                             for uid in (actor, data[0][0])}
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
@@ -316,7 +318,7 @@ async def http_contract(env, monkeypatch):
     ) as client:
         url = '/imports/' + bid + '/apply'
         headers = {
-            'Authorization': 'Bearer ' + create_access_token(actor)
+            'Authorization': 'Bearer ' + create_access_token(actor, hashed_password=credential_hashes[actor])
         }
 
         before = await snapshot(maker)
@@ -326,7 +328,7 @@ async def http_contract(env, monkeypatch):
                 url,
                 headers={
                     'Authorization': 'Bearer '
-                    + create_access_token(data[0][0])
+                    + create_access_token(data[0][0], hashed_password=credential_hashes[data[0][0]])
                 },
             )
         ).status_code == 403

@@ -98,6 +98,9 @@ export function useAuthFlow({
 
   async function handleLogin(event, rememberMe = false) {
     event.preventDefault();
+
+    const competitionLogin =
+      /^\/distant-teacher\/login\/?$/.test(location.pathname);
     setAuthLoading(true);
     setError("");
     setRbac(null);
@@ -111,12 +114,23 @@ export function useAuthFlow({
       if (userHasRole(currentUser, "admin")) {
         setCurrentPage("dashboard");
         await loadAdminData();
-        navigate(adminPostLoginDestination(location.state?.from), { replace: true });
+        if (competitionLogin) {
+          navigate("/distant-teacher", { replace: true });
+        } else {
+          navigate(adminPostLoginDestination(location.state?.from), { replace: true });
+        }
       } else {
         setAdminData(EMPTY_ADMIN_DATA);
         setAdminDataLoadedAt("");
-        await completePendingEnrollmentIfNeeded();
-        navigate(getPostAuthPublicPath(currentUser), { replace: true });
+        if (!competitionLogin) {
+          await completePendingEnrollmentIfNeeded();
+        }
+
+        if (competitionLogin) {
+          navigate("/distant-teacher", { replace: true });
+        } else {
+          navigate(getPostAuthPublicPath(currentUser), { replace: true });
+        }
       }
     } catch (err) {
       setError(formatApiError(err, "Не удалось войти."));

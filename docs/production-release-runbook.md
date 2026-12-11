@@ -83,6 +83,21 @@ Before applying release on server:
 - verify git head equals target release commit;
 - run repository guards on server.
 
+### Entry Status ACL release gate
+
+For every release that includes the Entry Status endpoint, before runtime update
+and release acceptance, follow [the target ACL procedure](competition-entry-runtime-acl.md#ci-and-release-gates).
+CI success is not target ACL evidence. Missing target ACL verification blocks release.
+Use `python scripts/check_release_candidate.py --accept-release` with all explicit
+target arguments documented there. Archive its successful verify report alongside
+the exact release commit, target identity, CI result and existing release evidence.
+The default release-candidate command is a static repository check only.
+Only the separate `--accept-release` path can report `RELEASE_ACCEPTANCE=PASS`.
+It requires a live read-only check, not a cached CI artifact or absent receipt.
+Any nonzero exit blocks deployment/acceptance. No automatic GRANT or migration is
+performed. If a target is missing ACL, obtain separate permission for backup,
+rehearsal and controlled apply; repeat verify before proceeding.
+
 ## 6. Database migration policy
 
 Before migrations:

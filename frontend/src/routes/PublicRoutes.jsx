@@ -1,3 +1,4 @@
+import { useLocation as useCompetitionRouteLocation } from "react-router-dom";
 import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 
@@ -23,6 +24,10 @@ const LearnerCoursePage = lazyNamed(
   "LearnerCoursePage"
 );
 const AuthPage = lazyNamed(() => import("../pages/AuthPage"), "AuthPage");
+const CompetitionLoginPage = lazyNamed(
+  () => import("../pages/CompetitionLoginPage"),
+  "CompetitionLoginPage"
+);
 const ForgotPasswordPage = lazyNamed(() => import("../pages/ForgotPasswordPage"), "ForgotPasswordPage");
 const CatalogPage = lazyNamed(() => import("../pages/CatalogPage"), "CatalogPage");
 const ContactsPage = lazyNamed(() => import("../pages/ContactsPage"), "ContactsPage");
@@ -35,7 +40,22 @@ const OrganizationCabinetPage = lazyNamed(() => import("../pages/OrganizationCab
 const MinistryCabinetPage = lazyNamed(() => import("../pages/MinistryCabinetPage"), "MinistryCabinetPage");
 const PrivacyPage = lazyNamed(() => import("../pages/PrivacyPage"), "PrivacyPage");
 const RegisterPage = lazyNamed(() => import("../pages/RegisterPage"), "RegisterPage");
+const CompetitionRegisterPage = lazyNamed(
+  () => import("../pages/CompetitionRegisterPage"),
+  "CompetitionRegisterPage"
+);
 const SetPasswordPage = lazyNamed(() => import("../pages/SetPasswordPage"), "SetPasswordPage");
+const CompetitionSetPasswordPage = lazyNamed(() => import("../pages/CompetitionSetPasswordPage"), "CompetitionSetPasswordPage");
+
+const CompetitionForgotPasswordPage = lazyNamed(
+  () => import("../pages/CompetitionRecoveryPage"),
+  "CompetitionForgotPasswordPage"
+);
+
+const CompetitionResetPasswordPage = lazyNamed(
+  () => import("../pages/CompetitionRecoveryPage"),
+  "CompetitionResetPasswordPage"
+);
 const ResetPasswordPage = lazyNamed(() => import("../pages/ResetPasswordPage"), "ResetPasswordPage");
 const VerifyDocumentPage = lazyNamed(() => import("../pages/VerifyDocumentPage"), "VerifyDocumentPage");
 const CourseDetailPublicRoute = lazyNamed(
@@ -76,6 +96,24 @@ export function PublicRoutes({
   handleNavigatePublicPage,
   handleOpenPublicCourse,
 }) {
+  const competitionRouteLocation = useCompetitionRouteLocation();
+  const contestQuery = new URLSearchParams(competitionRouteLocation.search);
+  const contestSources = contestQuery.getAll("source");
+  const contestReturns = contestQuery.getAll("returnTo");
+
+  const legacyCompetitionLogin =
+    contestSources.length === 1 &&
+    contestSources[0] === "distant-teacher" &&
+    contestReturns.length === 1 &&
+    [
+      "/distant-teacher",
+      "/distant-teacher/",
+      "/distant-teacher/participant",
+      "/distant-teacher/expert",
+      "/distant-teacher/committee",
+      "/distant-teacher/settings",
+    ].includes(contestReturns[0]);
+
   const isOrgRepresentative = userHasRole(user, "org_rep");
   const isMinistryAdmin = userHasRole(user, "ministry_admin");
   const authenticatedEntryPath = isAdmin
@@ -216,7 +254,9 @@ export function PublicRoutes({
         <Route
           path="/login"
           element={
-            initializingAuth ? (
+            legacyCompetitionLogin ? (
+              <Navigate to="/distant-teacher/login" replace />
+            ) : initializingAuth ? (
               <PublicRouteLoadingFallback />
             ) : user ? (
               <Navigate to={authenticatedEntryPath} replace />
@@ -249,7 +289,9 @@ export function PublicRoutes({
         <Route
           path="/register"
           element={
-            initializingAuth ? (
+            legacyCompetitionLogin ? (
+              <Navigate to="/distant-teacher/register" replace />
+            ) : initializingAuth ? (
               <PublicRouteLoadingFallback />
             ) : user ? (
               <Navigate to={authenticatedEntryPath} replace />
@@ -307,6 +349,68 @@ export function PublicRoutes({
               )
             ) : (
               <Navigate to="/login" replace />
+            )
+          }
+        />
+        <Route
+          path="/distant-teacher/forgot-password"
+          element={
+            initializingAuth ? (
+              <PublicRouteLoadingFallback />
+            ) : (
+              <CompetitionForgotPasswordPage user={user} />
+            )
+          }
+        />
+
+        <Route
+          path="/distant-teacher/reset-password"
+          element={
+            initializingAuth ? (
+              <PublicRouteLoadingFallback />
+            ) : (
+              <CompetitionResetPasswordPage user={user} />
+            )
+          }
+        />
+
+        <Route
+          path="/distant-teacher/set-password"
+          element={
+            initializingAuth ? (
+              <PublicRouteLoadingFallback />
+            ) : (
+              <CompetitionSetPasswordPage user={user} />
+            )
+          }
+        />
+        <Route
+          path="/distant-teacher/register"
+          element={
+            initializingAuth ? (
+              <PublicRouteLoadingFallback />
+            ) : (
+              <CompetitionRegisterPage user={user} />
+            )
+          }
+        />
+        <Route
+          path="/distant-teacher/login"
+          element={
+            initializingAuth ? (
+              <PublicRouteLoadingFallback />
+            ) : user ? (
+              <Navigate to="/distant-teacher" replace />
+            ) : (
+              <CompetitionLoginPage
+                email={email}
+                password={password}
+                loading={authLoading}
+                error={error}
+                onEmailChange={setEmail}
+                onPasswordChange={setPassword}
+                onLogin={handleLogin}
+              />
             )
           }
         />

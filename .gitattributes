@@ -1,1 +1,6 @@
 backend/app/resources/mintrud/educated_person_import_v1.0.9.xsd -text
+
+# Preserve cryptographically pinned recovery sources byte-for-byte.
+backend/material_worker/* -text
+backend/app/services/competition_package_*.py -text
+backend/app/services/competition_material_rules.py -text

@@ -214,13 +214,14 @@ def test_consume_rate_limit_rejects_malformed_redis_response() -> None:
         )
 
 
-def test_client_identifier_trusts_forwarded_for_from_private_peer() -> None:
+def test_client_identifier_ignores_unsanitized_forwarded_for_from_private_peer() -> None:
     identifier = resolve_public_registration_client_identifier(
         peer_host="172.18.0.5",
         forwarded_for="203.0.113.25, 172.18.0.2",
     )
 
-    assert identifier == "203.0.113.25"
+    # Gateway forwards caller headers unchanged; private peers are not trusted.
+    assert identifier == "172.18.0.5"
 
 
 def test_client_identifier_ignores_forwarded_for_from_public_peer() -> None:

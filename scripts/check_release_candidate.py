@@ -42,7 +42,7 @@ REQUIRED_CI_COMMANDS = [
     "python scripts/check_release_readiness.py",
     "python scripts/check_release_versioning.py",
     "python scripts/check_release_candidate.py",
-    "docker compose exec -T backend pytest app/tests -q",
+    'python scripts/ci_auth_postgres.py --runner-container "$(docker compose ps -q backend)" --evidence runner-evidence/auth-pg -- app/tests -q',
     "python scripts/smoke_auth_rbac.py",
     "docker compose exec -T frontend npm run build",
     "python scripts/check_frontend_bundle_encoding.py",
@@ -123,6 +123,22 @@ def get_release_candidate_diagnostics(
 
 
 def main() -> None:
+    import sys
+    # Default mode validates repository/CI structure only, never a target DB.
+    # Explicit release acceptance cannot pass without live read-only target verify.
+    args = sys.argv[1:]
+    accept_release = bool(args and args[0] == '--accept-release')
+    if args and not accept_release:
+        raise SystemExit('Use --accept-release followed by explicit ACL target arguments')
+    if accept_release:
+        from check_competition_entry_release_acl import main as verify_target
+        try:
+            status = verify_target(args[1:])
+        except SystemExit as exc:
+            # Diagnostic help is not a successful release acceptance.
+            raise SystemExit(exc.code or 2) from exc
+        if status != 0:
+            raise SystemExit(1)
     diagnostics = get_release_candidate_diagnostics(
         checklist_text=read_required_file(RC_CHECKLIST_PATH),
         handoff_text=read_required_file(HANDOFF_PATH),
@@ -145,6 +161,7 @@ def main() -> None:
     if not diagnostics["ok"]:
         raise SystemExit(1)
 
+    print("RELEASE_ACCEPTANCE=PASS" if accept_release else "RELEASE_ACCEPTANCE=NOT_EVALUATED (static checks only)")
     print(
         "release candidate diagnostics passed: "
         f"version={diagnostics['requiredVersion']}, "

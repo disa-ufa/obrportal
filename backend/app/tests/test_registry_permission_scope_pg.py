@@ -332,6 +332,10 @@ async def scenario():
                 User, identities["denied"]
             )
 
+            credential_hashes = {"scoped": scoped.hashed_password,
+                                 "global": global_actor.hashed_password,
+                                 "denied": denied.hashed_password}
+
             scoped_codes = await get_user_permission_codes(
                 scoped, session
             )
@@ -382,7 +386,7 @@ async def scenario():
         ):
             tokens = {
                 key: security.create_access_token(
-                    identities[key]
+                    identities[key], hashed_password=credential_hashes[key]
                 )
                 for key in ("scoped", "global", "denied")
             }

@@ -316,10 +316,13 @@ async def test_real_http_import_permission_and_commit_without_mail(env,monkeypat
     def no_mail(**kwargs):raise AssertionError('No notification expected for an existing enrollment')
     monkeypatch.setattr(admin,'send_password_setup_email',no_mail)
     monkeypatch.setattr(admin,'send_course_assignment_email',no_mail)
+    async with maker() as credentials:
+        credential_hashes = {uid: (await credentials.get(User, uid)).hashed_password
+                             for uid in (actor, data[0][0])}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://synthetic') as client:
-        denied=await client.post('/imports/'+bid+'/apply',headers={'Authorization':'Bearer '+create_access_token(data[0][0])})
+        denied=await client.post('/imports/'+bid+'/apply',headers={'Authorization':'Bearer '+create_access_token(data[0][0],hashed_password=credential_hashes[data[0][0]])})
         assert denied.status_code==403
-        applied=await client.post('/imports/'+bid+'/apply',headers={'Authorization':'Bearer '+create_access_token(actor)})
+        applied=await client.post('/imports/'+bid+'/apply',headers={'Authorization':'Bearer '+create_access_token(actor,hashed_password=credential_hashes[actor])})
         assert applied.status_code==200
     async with maker() as s:
         assert (await s.get(ImportBatch,bid)).status=='applied'

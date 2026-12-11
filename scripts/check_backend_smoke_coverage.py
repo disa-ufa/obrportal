@@ -40,6 +40,13 @@ REQUIRED_BACKEND_SMOKE_SCRIPTS = [
 ]
 
 EXPLICIT_COVERAGE_HINTS = {
+    # test_competition_entry_r1.py exercises the actual authenticated GET route.
+    "backend/app/api/v1/competition_entry.py": [
+        "/api/v1/competitions/distant-teacher/entry-status",
+    ],
+    "backend/app/schemas/competition_entry.py": [
+        "/api/v1/competitions/distant-teacher/entry-status",
+    ],
     "backend/app/api/v1/admin.py": [
         "/api/v1/admin/users",
         "/api/v1/admin/roles",

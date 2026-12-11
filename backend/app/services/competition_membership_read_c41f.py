@@ -1,8 +1,7 @@
-"""C4.1F: isolated, fail-closed reader for *future* contest-scoped membership.
+"""Fail-closed SELECT readers for contest-scoped membership.
 
-IMPORTANT: The referenced table is NOT yet installed. Do not call this reader
-from live HTTP handlers. No migration, routing, membership creation or write
-capability is implemented here.
+Requires the existing 20261123_membership_c42f schema; never installs it.
+ENTRY-R1 adds a status projection, without membership creation or writes.
 
 A role assignment alone is not membership. This reader produces MembershipProof
 only from a server-side exact user+contest lookup of approved rows with separate
@@ -12,6 +11,7 @@ review workflow must implement/enforce this schema and record provenance.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import DateTime, String, column, select, table
@@ -48,9 +48,11 @@ def _aware(value: Any) -> bool:
             and value.utcoffset() is not None)
 
 
-def competition_memberships_query(*, user_id: str, competition_id: str):
-    """Exact contest/user, approved-only SELECT; never authorizes a mutation."""
-    return (
+def competition_memberships_query(
+    *, user_id: str, competition_id: str, include_unapproved: bool = False,
+):
+    """Exact contest/user SELECT; approved-only unless reading entry status."""
+    query = (
         select(
             _memberships.c.competition_id,
             _memberships.c.user_id,
@@ -63,17 +65,19 @@ def competition_memberships_query(*, user_id: str, competition_id: str):
         .where(
             _memberships.c.user_id == user_id,
             _memberships.c.competition_id == competition_id,
-            _memberships.c.state == "approved",
         )
         .order_by(_memberships.c.role_code)
     )
+    if not include_unapproved:
+        query = query.where(_memberships.c.state == "approved")
+    return query
 
 
 async def load_verified_membership_proof(
     *, user: Any, competition_id: str, session: AsyncSession,
     evaluated_at: datetime | None = None,
 ) -> MembershipProof | None:
-    """Read only; intended for future ORM/DB qualification, NOT live wiring.
+    """Read only; caller must provide the reviewed membership schema.
 
     ``user`` must be an identity obtained by the backend's get_current_user,
     ``competition_id`` a competition selected through trusted server lookup.
@@ -98,6 +102,10 @@ async def load_verified_membership_proof(
         competition_memberships_query(user_id=user_id, competition_id=competition_id)
     )
     rows = result.all()
+    return _proof_from_rows(rows, user_id=user_id, competition_id=competition_id, now=now)
+
+
+def _proof_from_rows(rows, *, user_id: str, competition_id: str, now: datetime):
     if not rows:
         return None
     roles = set()
@@ -122,3 +130,43 @@ async def load_verified_membership_proof(
         verified_role_codes=frozenset(roles),
         verified=True,
     )
+
+
+@dataclass(frozen=True)
+class MembershipEntryEvidence:
+    # Existing DB states; an empty tuple means no membership in this contest.
+    states: tuple[tuple[str, str], ...]
+    proof: MembershipProof | None
+
+
+async def load_membership_entry_evidence(
+    *, user: Any, competition_id: str, session: AsyncSession, evaluated_at: datetime,
+) -> MembershipEntryEvidence:
+    """One SELECT snapshot for all own states and the existing proof validator.
+
+    No IDs or approval provenance leave this reader. Invalid scope/state fails
+    closed rather than reflecting another participant's row.
+    """
+    user_id = getattr(user, "id", None)
+    if not _id(user_id) or not _id(competition_id) or not _aware(evaluated_at):
+        raise ValueError("competition.membership_evidence_invalid")
+    rows = (await session.execute(competition_memberships_query(
+        user_id=user_id, competition_id=competition_id, include_unapproved=True,
+    ))).all()
+    states = {}
+    for row in rows:
+        if len(row) != 7:
+            raise ValueError("competition.membership_evidence_invalid")
+        cid, uid, role, state, *_ = row
+        if (cid != competition_id or uid != user_id or role not in COMPETITION_ROLE_CODES
+                or role in states or state not in {"pending", "approved", "rejected", "revoked"}):
+            raise ValueError("competition.membership_evidence_invalid")
+        states[role] = state
+    proof = None
+    if (getattr(user, "is_active", None) is True
+            and getattr(user, "is_email_verified", None) is True):
+        proof = _proof_from_rows(
+            [row for row in rows if row[3] == "approved"],
+            user_id=user_id, competition_id=competition_id, now=evaluated_at,
+        )
+    return MembershipEntryEvidence(tuple(sorted(states.items())), proof)
