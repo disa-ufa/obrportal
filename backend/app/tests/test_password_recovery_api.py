@@ -86,6 +86,7 @@ def create_user_with_token(
     is_active: bool,
     is_email_verified: bool,
     purpose: str | None = None,
+    deactivate_after_issue: bool = False,
 ) -> dict:
     async def _create() -> dict:
         engine = create_async_engine(
@@ -129,6 +130,13 @@ def create_user_with_token(
                 raw_token = created.raw_token
 
             await session.commit()
+
+            if deactivate_after_issue:
+                assert is_active and raw_token is not None
+                assert purpose == USER_PASSWORD_TOKEN_PURPOSE_PASSWORD_RESET
+                user.is_active = False
+                user.is_email_verified = False
+                await session.commit()
 
         await engine.dispose()
 
@@ -431,12 +439,15 @@ def test_reset_password_rejects_inactive_user() -> None:
     )
     created = create_user_with_token(
         email=email,
-        is_active=False,
-        is_email_verified=False,
+        is_active=True,
+        is_email_verified=True,
+        deactivate_after_issue=True,
         purpose=(
             USER_PASSWORD_TOKEN_PURPOSE_PASSWORD_RESET
         ),
     )
+
+    assert get_reset_token_states(email) == [{"used": False, "sent": False}]
 
     status, payload = request_json(
         "POST",
@@ -451,6 +462,26 @@ def test_reset_password_rejects_inactive_user() -> None:
     assert payload == {
         "detail": INVALID_RESET_DETAIL
     }
+
+    assert get_reset_token_states(email) == [{"used": False, "sent": False}]
+
+    async def verify_unchanged_account():
+        from app.core.security import verify_password
+
+        engine = create_async_engine(str(settings.database_url))
+        try:
+            maker = async_sessionmaker(engine, expire_on_commit=False)
+            async with maker() as session:
+                user = (await session.execute(
+                    select(User).where(User.email == email)
+                )).scalar_one()
+                assert user.is_active is False
+                assert verify_password(ORIGINAL_PASSWORD, user.hashed_password)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(verify_unchanged_account())
+
 
 
 def test_reset_password_rejects_invalid_token() -> None:

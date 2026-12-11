@@ -134,11 +134,16 @@ async def test_password_token_issuance_locks_account_before_tokens():
     from app.services import user_password_tokens as tokens
 
     class Session:
-        def __init__(self):
+        def __init__(self, locked_user):
+            self.locked_user = locked_user
             self.statements = []
             self.records = []
         async def execute(self, statement):
             self.statements.append(statement)
+            if len(self.statements) == 1:
+                return SimpleNamespace(
+                    scalar_one_or_none=lambda: self.locked_user
+                )
         def add(self, record):
             self.records.append(record)
         async def flush(self):
@@ -146,16 +151,34 @@ async def test_password_token_issuance_locks_account_before_tokens():
         async def commit(self):
             raise AssertionError("A shared helper must not commit")
 
-    session = Session()
-    user = SimpleNamespace(id="unit-account", email="unit@example.invalid")
+    user = SimpleNamespace(id="unit-account", email="unit@example.invalid", is_active=True)
+    session = Session(SimpleNamespace(**vars(user)))
     issued_at = datetime.now(timezone.utc)
     created = await tokens.create_user_password_token(session, user=user)
     assert session.statements[0].column_descriptions[0]["entity"] is tokens.User
     assert session.statements[0]._for_update_arg is not None
+    assert session.statements[0].get_execution_options()["populate_existing"] is True
+    assert len(session.statements) == 2
     assert session.statements[1].table.name == "user_password_tokens"
     assert created.record.purpose == tokens.USER_PASSWORD_TOKEN_PURPOSE_INITIAL_PASSWORD_SETUP
     assert created.record.token_hash != created.raw_token
     assert timedelta(days=7, seconds=-5) <= created.record.expires_at - issued_at <= timedelta(days=7, seconds=5)
+
+    # Eligibility must be checked on the freshly locked database row.
+    inactive = Session(SimpleNamespace(
+        id=user.id, email=user.email, is_active=False
+    ))
+    with pytest.raises(
+        ValueError, match="Password token subject changed or is no longer eligible"
+    ):
+        await tokens.create_user_password_token(
+            inactive,
+            user=user,
+            purpose=tokens.USER_PASSWORD_TOKEN_PURPOSE_PASSWORD_RESET,
+        )
+
+    assert len(inactive.statements) == 1
+    assert inactive.records == []
 
 
 @pytest.mark.asyncio
