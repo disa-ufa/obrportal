@@ -67,11 +67,14 @@ def main():
             '-e','POSTGRES_PASSWORD='+secrets.token_hex(32), args.image,
             '-c','port=55432','-c','listen_addresses=127.0.0.1']).stdout.decode().strip()
         owned();run(['start',cid])
-        for _ in range(60):
-            result = run(['exec',cid,'pg_isready','-U','postgres','-p','55432'],check=False)
-            if result.returncode == 0: break
+        # Require the final server, not the initdb temporary server.
+        for _ in range(120):
+            result = run(['exec', cid, 'sh', '-ec', 'test "$(cat /proc/1/comm)" = postgres && exec pg_isready -q -t 1 -h /var/run/postgresql -p 55432 -U postgres -d postgres'], check=False)
+            if result.returncode == 0:
+                break
             time.sleep(.5)
-        else: raise RuntimeError('auth_launcher.pg_not_ready')
+        else:
+            raise RuntimeError('auth_launcher.pg_not_ready')
         sql(f"CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS; CREATE DATABASE {db} OWNER {role};")
         sql(f"REVOKE ALL ON DATABASE {db} FROM PUBLIC; REVOKE ALL ON SCHEMA public FROM PUBLIC; GRANT USAGE,CREATE ON SCHEMA public TO {role};",db)
         system_id=sql('SELECT system_identifier FROM pg_control_system();')

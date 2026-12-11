@@ -216,9 +216,15 @@ def main():
         CID=p.stdout.decode().strip();own()
         save('owned-container.json',{'id':CID,'name':NAME,'token':TOKEN,'image_id':IMAGE_ID})
         if docker('start',CID).returncode:raise RuntimeError('Temporary PostgreSQL start failed')
-        for _ in range(100):
-            if docker('exec',CID,'pg_isready','-h','/var/run/postgresql','-U','postgres').returncode==0:break
-            time.sleep(.2)
+        # initdb starts a temporary server before exec of the final one.
+        # Do not qualify ACL against that temporary server.
+        for _ in range(120):
+            ready = docker('exec', CID, 'sh', '-ec', 'test "$(cat /proc/1/comm)" = postgres && exec pg_isready -q -t 1 -h /var/run/postgresql -p 5432 -U postgres -d postgres')
+            if ready.returncode == 0:
+                break
+            time.sleep(.5)
+        else:
+            raise RuntimeError('FINAL_POSTGRES_NOT_READY')
         expected=TOKEN+'||t|t'
         assert ok("SELECT current_setting('app.acl_test_marker'),current_setting('listen_addresses'),inet_server_addr() IS NULL,current_setting('server_version_num')::int BETWEEN 160000 AND 169999;",db='postgres').strip()==expected
         save('temporary-container-before.json',own());setup();tests()
