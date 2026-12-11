@@ -56,7 +56,9 @@ def test_legacy_environment_dsn_cannot_be_fallback():
                                     "OBR_AUTH_PG_TEST_DATABASE_URL": "synthetic-forbidden"})
 
 
-def test_unprovisioned_launcher_refuses_without_reading_manifest():
+def test_unprovisioned_launcher_refuses_without_reading_manifest(monkeypatch):
+    from app.tests import auth_pg_safety
+    monkeypatch.setattr(auth_pg_safety, "TRUSTED_LAUNCHER_KEYS", {})
     with pytest.raises(StandSafetyError, match="independent_launcher_not_provisioned"):
         authorize_from_environment({"OBR_AUTH_PG_TESTS": AUTHORIZATION,
                                     "OBR_AUTH_PG_STAND_MANIFEST": "must-not-be-opened"})

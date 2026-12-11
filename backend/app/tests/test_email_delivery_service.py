@@ -18,6 +18,14 @@ from app.services.email_delivery import (
 )
 
 
+def inline_mock_smtp(monkeypatch):
+    # Execute the real transport protocol against constructors mocked by this
+    # test; no child process can lose those mocks or contact an external server.
+    from app.services import smtp_transport
+    monkeypatch.setattr(email_delivery, '_run_smtp_worker',
+        lambda payload, deadline: smtp_transport.attempt(payload))
+
+
 def build_settings(**overrides: object) -> Settings:
     """Build email settings isolated from Docker process environment."""
 
@@ -32,6 +40,7 @@ def build_settings(**overrides: object) -> Settings:
             "EMAIL_FROM_NAME"
         ),
         "smtp_host": "SMTP_HOST",
+        "email_external_delivery_enabled": "email_external_delivery_enabled",
         "smtp_port": "SMTP_PORT",
         "smtp_auth_username": (
             "SMTP_USERNAME"
@@ -189,6 +198,8 @@ def test_send_email_message_returns_failed_for_missing_recipient() -> None:
 
 
 def test_send_password_setup_email_sends_via_smtp(monkeypatch) -> None:
+    inline_mock_smtp(monkeypatch)
+
     class FakeSMTP:
         created: list["FakeSMTP"] = []
 
@@ -209,11 +220,15 @@ def test_send_password_setup_email_sends_via_smtp(monkeypatch) -> None:
         def ehlo(self) -> None:
             return None
 
-        def starttls(self) -> None:
+        def starttls(self, *, context) -> None:
             self.started_tls = True
 
-        def send_message(self, message) -> None:
+        def send_message(self, message, *, from_addr, to_addrs):
+            assert to_addrs == ["learner@example.test"]
             self.sent_messages.append(message)
+            return {}
+
+        def close(self): pass
 
     monkeypatch.setattr(email_delivery.smtplib, "SMTP", FakeSMTP)
 
@@ -223,6 +238,7 @@ def test_send_password_setup_email_sends_via_smtp(monkeypatch) -> None:
         email_settings=build_settings(
             email_delivery_enabled=True,
             smtp_host="smtp.example.test",
+            email_external_delivery_enabled=True,
             smtp_port=2525,
             smtp_use_tls=True,
             smtp_use_ssl=False,
@@ -378,10 +394,11 @@ def test_smtp_auth_secret_is_redacted_and_unwrapped_only_for_login(
     email_settings = build_settings(
         email_delivery_enabled=True,
         smtp_host="smtp.example.test",
+            email_external_delivery_enabled=True,
         smtp_port=2525,
         smtp_auth_username="mailer@example.test",
         smtp_auth_value=dummy_secret,
-        smtp_use_tls=False,
+        smtp_use_tls=True,
         smtp_use_ssl=False,
     )
 
@@ -413,6 +430,8 @@ def test_smtp_auth_secret_is_redacted_and_unwrapped_only_for_login(
         exception_trace = traceback.format_exc()
 
     assert dummy_secret not in exception_trace
+
+    inline_mock_smtp(monkeypatch)
 
     class FakeSMTP:
         captured_login: tuple[str, str] | None = None
@@ -446,8 +465,12 @@ def test_smtp_auth_secret_is_redacted_and_unwrapped_only_for_login(
                 password,
             )
 
-        def send_message(self, message) -> None:
-            return None
+        def starttls(self, *, context): pass
+
+        def send_message(self, message, *, from_addr, to_addrs):
+            return {}
+
+        def close(self): pass
 
     monkeypatch.setattr(
         email_delivery.smtplib,

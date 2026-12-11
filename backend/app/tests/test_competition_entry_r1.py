@@ -43,7 +43,7 @@ class Result:
 
 class SelectOnlySession:
     def __init__(self):
-        self.users = {u: NS(id=u, is_active=True, is_email_verified=True) for u in ("u1", "u2")}
+        self.users = {u: NS(id=u, hashed_password="entry-fixture-"+u, is_active=True, is_email_verified=True) for u in ("u1", "u2")}
         self.competition = NS(id="contest", status="registration", timezone="Asia/Yekaterinburg",
             applications_open_at=NOW-timedelta(days=1), applications_close_at=NOW+timedelta(days=1))
         self.memberships = []
@@ -124,7 +124,7 @@ def session(monkeypatch):
 
 
 async def request(*, user="u1", query="", method="GET", path=PATH):
-    headers = {"Authorization": "Bearer " + create_access_token(user)} if user else {}
+    headers = {"Authorization": "Bearer " + create_access_token(user, hashed_password="entry-fixture-"+user)} if user else {}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://synthetic.invalid") as client:
         return await client.request(method, path+query, headers=headers)
 

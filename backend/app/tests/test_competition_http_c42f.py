@@ -59,6 +59,11 @@ class Session:
         sql, p = str(compiled), {**compiled.params, **(parameters or {})}
         if sql.startswith('SELECT clock_timestamp'):
             return Result(datetime.now(timezone.utc))
+        if 'FROM public.competition_registration_intents' in sql:
+            assert p['cid'] == self.store.contest.id
+            assert p['uid'] in self.store.users
+            assert "r.status = 'submitted'" in sql and 'FOR UPDATE OF r' in sql
+            return Result(rows=[])  # Legacy draft fixture has no submitted registration.
         if 'FROM users' in sql:
             return Result(self.store.users.get(p['id_1']))
         if 'FROM competitions' in sql:

@@ -21,8 +21,15 @@ class ConsentContractTests(unittest.TestCase):
         configure_mappers()
 
     def test_revision_columns_required(self):
-        for name in ('content','version','document_id','content_sha256','approval_document_id','registered_by_user_id','registered_at','effective_at'):
+        for name in ('content','version','document_id','content_sha256','publication_mode','registered_by_user_id','registered_at','effective_at'):
             self.assertFalse(Revision.__table__.c[name].nullable)
+
+    def test_approval_is_conditional_on_publication_mode(self):
+        self.assertTrue(Revision.__table__.c.approval_document_id.nullable)
+        constraints = {c.name: str(c.sqltext) for c in Revision.__table__.constraints if hasattr(c, 'sqltext')}
+        self.assertIn("publication_mode = 'approved' AND approval_document_id IS NOT NULL", constraints['ck_ccr_required'])
+        self.assertIn("publication_mode = 'local_test' AND approval_document_id IS NULL", constraints['ck_ccr_required'])
+        self.assertIn("publication_mode IN ('approved', 'local_test')", constraints['ck_ccr_publication_mode'])
 
     def test_revision_unique(self):
         self.assertTrue(any(isinstance(c,UniqueConstraint) and list(c.columns.keys())==['document_id','version'] for c in Revision.__table__.constraints))

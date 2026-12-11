@@ -1,8 +1,8 @@
-"""Prepared PostgreSQL regressions; NOT executed or runtime-qualified in R3.
+"""Real PostgreSQL auth regressions on a signed disposable CI stand.
 
-No autouse fixture. An independently signed disposable-stand manifest is
-mandatory. The unprovisioned launcher trust store refuses before connecting.
-R3A is BLOCKED: regression expectations are not claimed to pass on current code.
+Ordinary pytest refuses before connecting without the separately provisioned
+launcher capability. Expectations cover current password-bound JWTs,
+post-commit mail and conservative import-scope conflicts.
 """
 import asyncio
 from contextlib import asynccontextmanager
@@ -20,6 +20,7 @@ from app.tests.auth_pg_safety import (
 @pytest.fixture
 async def auth_pg_sessions(monkeypatch):
     # No settings.database_url, arbitrary-DSN fallback or engine before this gate.
+    from app.api.v1 import admin  # Warm imports before timed concurrency barriers.
     grant = authorize_from_environment()
     driver = PostgresStandDriver(grant, monkeypatch)
     async with managed_stand(driver) as maker:
@@ -150,8 +151,8 @@ async def _import_batch(maker, users, actor):
     from app.models.role import Role
     from sqlalchemy import select
     async with maker.begin() as session:
-        if (await session.execute(select(Role).where(Role.code == "learner"))).scalar_one_or_none() is None:
-            session.add(Role(code="learner", name="Synthetic learner"))
+        if (await session.execute(select(Role).where(Role.code == "learner_fl"))).scalar_one_or_none() is None:
+            session.add(Role(code="learner_fl", name="Synthetic learner"))
         batch = ImportBatch(import_type="learner_roster", status="parsed", uploaded_by_user_id=actor,
                             total_rows=len(users), valid_rows=len(users), invalid_rows=0)
         session.add(batch)
@@ -181,16 +182,36 @@ async def test_auth_pg_cross_admin_mutual_reset(auth_pg_sessions):
     maker = auth_pg_sessions
     a, ja = await _admin_identity(maker)
     b, jb = await _admin_identity(maker)
+    from fastapi import HTTPException
+    from app.models.user import User
+    async with maker() as session:
+        original = {uid: (await session.get(User, uid)).hashed_password for uid in (a, b)}
     ready_a, ready_b, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    tasks = [asyncio.create_task(_reset(maker, ja, b, "synthetic-cross-password-b", ready_a, release)),
-             asyncio.create_task(_reset(maker, jb, a, "synthetic-cross-password-a", ready_b, release))]
+    async def attempt(token, target, password, ready):
+        try:
+            await _reset(maker, token, target, password, ready, release)
+            return True
+        except HTTPException as error:
+            assert error.status_code == 401  # The other reset revoked this JWT.
+            return False
+    tasks = [asyncio.create_task(attempt(ja, b, "synthetic-cross-password-b", ready_a)),
+             asyncio.create_task(attempt(jb, a, "synthetic-cross-password-a", ready_b))]
     try:
         await asyncio.wait_for(asyncio.gather(ready_a.wait(), ready_b.wait()), 3)
     finally:
         release.set()
-    await _join(*tasks)
-    await _assert_changed(maker, a, ["synthetic-cross-password-a"])
-    await _assert_changed(maker, b, ["synthetic-cross-password-b"])
+    results = await _join(*tasks)
+    # Password-bound JWTs make mutual success impossible. A revoked operator
+    # must not mutate the target even if it authenticated before the C wait.
+    assert sum(results) == 1
+    for changed, target, password in zip(results, (b,a),
+            ("synthetic-cross-password-b","synthetic-cross-password-a")):
+        if changed:
+            await _assert_changed(maker, target, [password])
+        else:
+            async with maker() as session:
+                assert (await session.get(User, target)).hashed_password == original[target]
+
 
 
 @pytest.mark.asyncio
@@ -379,12 +400,28 @@ async def test_auth_pg_overlapping_imports(auth_pg_sessions, monkeypatch):
         admin_email = (await session.get(User, actor)).email
     first = await _import_batch(maker, [(admin_email, "+79990000003"), (email, "+79990000004")], actor)
     second = await _import_batch(maker, [(email, "+79990000004"), (admin_email, "+79990000003")], actor)
-    await _join(asyncio.create_task(_run_import(maker, first, token, monkeypatch)),
-                asyncio.create_task(_run_import(maker, second, token, monkeypatch)))
-    from app.models.import_batch import ImportBatch
+    from fastapi import HTTPException
+    async def apply(batch):
+        try:
+            await _run_import(maker, batch, token, monkeypatch)
+            return True
+        except HTTPException as error:
+            assert error.status_code == 409 and error.detail == "registry.import_scope_changed"
+            return False
+    results = await _join(asyncio.create_task(apply(first)), asyncio.create_task(apply(second)))
+    assert any(results)
+    from app.models.import_batch import ImportBatch, ImportRow
+    from sqlalchemy import select
     async with maker() as session:
-        assert (await session.get(ImportBatch, first)).status == "applied"
-        assert (await session.get(ImportBatch, second)).status == "applied"
+        for batch, applied in zip((first, second), results):
+            row = await session.get(ImportBatch, batch)
+            assert row.status == ("applied" if applied else "parsed")
+            rows = (await session.execute(select(ImportRow).where(ImportRow.batch_id == batch))).scalars().all()
+            assert len(rows) == 2
+            assert all(r.status == ("applied" if applied else "valid") for r in rows)
+        users = (await session.execute(select(User).where(User.email.in_([email,admin_email])))).scalars().all()
+        assert len(users) == 2 and {u.id for u in users} == {actor,uid}
+
 
 
 @pytest.mark.asyncio
@@ -420,8 +457,8 @@ async def test_auth_pg_registration_resend_vs_setup_reset(auth_pg_sessions, oper
                                              middle_name=None, email=uuid.uuid4().hex + "@example.invalid",
                                              phone=None)
     async with maker.begin() as session:
-        if (await session.execute(select(Role).where(Role.code == "learner"))).scalar_one_or_none() is None:
-            session.add(Role(code="learner", name="Synthetic learner"))
+        if (await session.execute(select(Role).where(Role.code == "learner_fl"))).scalar_one_or_none() is None:
+            session.add(Role(code="learner_fl", name="Synthetic learner"))
             await session.flush()
         prepared = await prepare_public_registration(session, data=data)
         uid, raw = prepared.user.id, prepared.created_token.raw_token
@@ -479,7 +516,7 @@ async def test_auth_pg_mail_failure_preserves_invitation_contract(auth_pg_sessio
     _, token = await _admin_identity(maker)
     uid, _, _, _, _ = await _auth_pg_account(maker)
     monkeypatch.setattr(admin, "send_password_setup_email", lambda **kwargs:
-                        SimpleNamespace(sent=False, status="failed", detail="synthetic failure", error="Synthetic"))
+                        SimpleNamespace(sent=False, status="failed", detail="synthetic failure", error="smtp_not_accepted"))
     async with maker() as session:
         current = await _authorized(session, token)
         response = await admin.invite_user(uid, _request(), current, session)
@@ -488,7 +525,7 @@ async def test_auth_pg_mail_failure_preserves_invitation_contract(auth_pg_sessio
 
 
 @pytest.mark.asyncio
-async def test_auth_pg_mail_sent_then_audit_failure_rolls_back(auth_pg_sessions, monkeypatch):
+async def test_auth_pg_precommit_audit_failure_never_sends_or_commits(auth_pg_sessions, monkeypatch):
     from types import SimpleNamespace
     from app.api.v1 import admin
     from app.models.user_password_token import UserPasswordToken
@@ -508,7 +545,9 @@ async def test_auth_pg_mail_sent_then_audit_failure_rolls_back(auth_pg_sessions,
         async with maker() as session:
             actor = await _authorized(session, token)
             await admin.invite_user(uid, _request(), actor, session)
-    assert len(deliveries) == 1  # Documents TX03; no retry or fake rollback of mail.
+    # Audit is required before committing the mail capability. No SMTP may
+    # occur when that transaction fails; the old token stays untouched.
+    assert deliveries == []
     async with maker() as session:
         rows = (await session.execute(select(UserPasswordToken).where(UserPasswordToken.user_id == uid))).scalars().all()
         assert len(rows) == 1 and rows[0].id == old_token and rows[0].used_at is None
@@ -663,11 +702,13 @@ async def test_auth_pg_admin_reset_race(auth_pg_sessions):
     from sqlalchemy import select
     maker = auth_pg_sessions
     uid, _, _, raw, _ = await _auth_pg_account(maker)
+    # Exercise an authorized administrator, not an ordinary recipient account.
+    _, admin_jwt = await _admin_identity(maker)
     async with maker.begin() as holder:
         await holder.execute(select(User).where(User.id == uid).with_for_update())
         async def administrative_reset():
             async with maker() as session:
-                actor = await session.get(User, uid)
+                actor = await _authorized(session, admin_jwt)
                 return await admin.reset_user_password(
                     uid, AdminUserPasswordUpdate(password="synthetic-admin-new-password"),
                     Request({"type": "http", "headers": []}), actor, session)

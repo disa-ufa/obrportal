@@ -462,6 +462,12 @@ def test_prepare_public_registration_existing_profile_middle_name_runs_approval_
         )
 
         class FakeSession:
+            async def execute(self, stmt, params=None):
+                assert "FROM public.competition_registration_intents" in str(stmt)
+                assert "status = 'awaiting_email'" in str(stmt)
+                assert params == {"uid": user_id}
+                return SimpleNamespace(scalar=lambda: False)
+
             def __init__(self):
                 self.flush_count = 0
 

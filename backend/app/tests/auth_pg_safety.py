@@ -2,9 +2,9 @@
 
 No application, SQLAlchemy or network imports at module import time.
 No stand is provisioned here. An independently audited launcher must sign an
-expiring manifest. No launcher trust anchor has been approved in R3: the default
-gate therefore refuses before engine creation. Environment variables cannot
-install a key or substitute the production DSN.
+expiring manifest. The default gate refuses before engine creation. R13.3 provisions an ephemeral
+anchor only in the CLI child of the host-owned disposable launcher. Environment
+variables cannot install a key or substitute the production DSN.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ import uuid
 
 
 AUTHORIZATION = "EXPLICIT_ISOLATED_QUALIFICATION"
-TRUSTED_LAUNCHER_KEYS = MappingProxyType({})  # Provision only by separate review.
+TRUSTED_LAUNCHER_KEYS = MappingProxyType({})  # CLI launcher only; never from env.
 _VERIFIED_MANIFEST = object()
 IO_TIMEOUT = 10
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
@@ -101,11 +101,11 @@ def validate_payload(payload, *, now=None):
     return StandGrant(MappingProxyType(dict(payload)))
 
 
-def verify_envelope(envelope, *, keys=TRUSTED_LAUNCHER_KEYS,
+def verify_envelope(envelope, *, keys=None,
                     verifier=verify_signature, now=None):
     if not isinstance(envelope, dict) or set(envelope) != {"key_id", "signature", "payload"}:
         raise StandSafetyError("stand.signature_envelope")
-    key = keys.get(envelope["key_id"])
+    key = (TRUSTED_LAUNCHER_KEYS if keys is None else keys).get(envelope["key_id"])
     if key is None:
         raise StandSafetyError("stand.independent_launcher_not_trusted")
     try:
@@ -230,7 +230,7 @@ async def managed_stand(driver):
                     state.cleaned = True
                     state.cleanup_state = "VERIFIED_CLEAN"
                 except BaseException as exc:
-                    state.errors.append(("cleanup", type(exc).__name__))
+                    state.errors.append(("cleanup", type(exc).__name__, str(exc)) if isinstance(exc, StandSafetyError) else ("cleanup", type(exc).__name__))
             elif getattr(driver, "creation_attempted", False) and not state.creation_committed:
                 state.cleanup_state = "CREATION_OUTCOME_UNKNOWN_NO_DROP"
         finally:
@@ -405,14 +405,14 @@ class PostgresStandDriver:
         async with self.engine.begin() as connection:
             await self._owned(connection, receipt)
             objects = (await connection.execute(text("""
-                SELECT c.relname, c.relkind, pg_get_userbyid(c.relowner) AS owner
+                SELECT c.relname, c.relkind::text AS relkind, pg_get_userbyid(c.relowner) AS owner
                 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
                 WHERE n.nspname=:schema AND c.relkind IN ('r','p','v','m','S','f')
             """), {"schema": receipt.name})).mappings().all()
             allowed = {table.name for table in self.tables}
             if any(row["relname"] not in allowed or row["relkind"] not in ('r', 'p')
                    or row["owner"] != receipt.owner for row in objects):
-                raise StandSafetyError("stand.unexpected_owned_schema_objects_no_drop")
+                raise StandSafetyError("stand.unexpected_owned_schema_objects_no_drop:" + repr([(r["relname"], r["relkind"], r["owner"]) for r in objects]))
             await connection.run_sync(lambda c: Base.metadata.drop_all(c, tables=self.tables))
             await connection.execute(DropSchema(receipt.name, cascade=False))
         # Return only after a confirmed cleanup commit; failure remains UNCERTAIN.

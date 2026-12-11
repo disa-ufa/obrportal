@@ -12,8 +12,9 @@ class CompetitionConsentRevision(Base, UUIDPrimaryKeyMixin):
         UniqueConstraint("document_id", "version", name="uq_ccr_document_version"),
         UniqueConstraint("id", "competition_id", name="uq_ccr_id_competition"),
         UniqueConstraint("id", "competition_id", "version", "content_sha256", name="uq_ccr_evidence"),
+        UniqueConstraint("id", "competition_id", "content_sha256", name="uq_ccr_registration_evidence"),
         CheckConstraint("content_sha256 = encode(sha256(content), 'hex')", name="ck_ccr_hash"),
-        CheckConstraint("length(content) > 0 AND length(version) > 0 AND length(document_id) > 0 AND length(approval_details) > 0 AND ((publication_mode = 'approved' AND approval_document_id IS NOT NULL AND length(approval_document_id) > 0) OR (publication_mode = 'local_test' AND approval_document_id IS NULL))", name="ck_ccr_required"),
+        CheckConstraint("length(content) > 0 AND length(btrim(document_id)) > 0 AND length(btrim(version)) > 0 AND length(btrim(approval_details)) > 0 AND ((publication_mode = 'approved' AND approval_document_id IS NOT NULL AND length(btrim(approval_document_id)) > 0) OR (publication_mode = 'local_test' AND approval_document_id IS NULL AND approval_details LIKE 'LOCAL TEST ONLY:%' AND convert_from(content, 'UTF8') LIKE 'РАБОЧАЯ ТЕСТОВАЯ РЕДАКЦИЯ%'))", name="ck_ccr_required"),
         CheckConstraint("publication_mode IN ('approved', 'local_test')", name="ck_ccr_publication_mode"),
         CheckConstraint("(revoked_at IS NULL AND revoked_by_user_id IS NULL AND revocation_reason IS NULL) OR (revoked_at IS NOT NULL AND revoked_by_user_id IS NOT NULL AND revocation_reason IS NOT NULL AND length(trim(revocation_reason)) > 0 AND revoked_at >= registered_at)", name="ck_ccr_revocation"),
     )

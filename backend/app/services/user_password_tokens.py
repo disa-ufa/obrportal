@@ -143,10 +143,19 @@ async def create_user_password_token(
     """
 
     normalized_purpose = normalize_user_password_token_purpose(purpose)
-    # Serialize issuance with password changes before touching any token rows.
-    await session.execute(
-        select(User).where(User.id == user.id).with_for_update()
-    )
+    # Snapshot caller intent before the lock can refresh this identity-map object.
+    expected_id, expected_email = user.id, user.email
+    # Serialize issuance with credential writers, then use the committed row,
+    # not a stale identity-map copy observed before waiting for that lock.
+    locked = (await session.execute(
+        select(User).where(User.id == expected_id).with_for_update()
+        .execution_options(populate_existing=True)
+    )).scalar_one_or_none()
+    if (locked is None or locked.email != expected_email
+            or (delivery_target_email is not None and delivery_target_email != locked.email)
+            or (normalized_purpose == USER_PASSWORD_TOKEN_PURPOSE_PASSWORD_RESET and not locked.is_active)):
+        raise ValueError("Password token subject changed or is no longer eligible.")
+    user = locked
     current_time = now or utcnow()
 
     if expires_delta.total_seconds() <= 0:

@@ -1,4 +1,5 @@
 from datetime import datetime
+from uuid import uuid4
 
 from sqlalchemy import DateTime, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -11,7 +12,11 @@ class UserPasswordToken(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     __tablename__ = "user_password_tokens"
 
+    # Match the existing 6427 migration without changing the shared UUID mixin.
+    id: Mapped[str] = mapped_column(String(36), default=lambda: str(uuid4()), primary_key=True)
+
     user_id: Mapped[str] = mapped_column(
+        String(36),
         ForeignKey("users.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
@@ -23,6 +28,7 @@ class UserPasswordToken(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     delivery_target_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     created_by_user_id: Mapped[str | None] = mapped_column(
+        String(36),
         ForeignKey("users.id", ondelete="SET NULL"),
         index=True,
         nullable=True,

@@ -2188,9 +2188,41 @@ async def reset_user_password(
     current_user: User = Depends(require_permission("admin.users.write")),
     session: AsyncSession = Depends(get_db),
 ) -> AdminUserDetail:
-    user = await get_admin_user_or_404(user_id, session)
-
-    await session.refresh(user, with_for_update=True)
+    # Authentication ran before this endpoint. Preserve the credential evidence
+    # before populate_existing refreshes the same ORM identity-map object.
+    actor_id = str(current_user.id)
+    expected_password_hash = current_user.hashed_password
+    # Lock both accounts in one stable order, including self-reset only once.
+    # PostgreSQL FOR NO KEY UPDATE excludes credential writers while permitting
+    # foreign-key KEY SHARE checks used by token and audit inserts.
+    locked = (await session.execute(
+        select(User)
+        .where(User.id.in_({actor_id, user_id}))
+        .order_by(User.id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )).scalars().all()
+    accounts = {str(account.id): account for account in locked}
+    actor = accounts.get(actor_id)
+    if (actor is None or not actor.is_active
+            or actor.hashed_password != expected_password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if "admin.users.write" not in await get_user_permission_codes(actor, session):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Permission required: admin.users.write",
+        )
+    user = accounts.get(user_id)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+    current_user = actor
     before = user_snapshot(user)
     user.hashed_password = get_password_hash(payload.password)
     from app.services.user_password_tokens import invalidate_all_user_password_tokens

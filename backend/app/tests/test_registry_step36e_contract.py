@@ -142,9 +142,11 @@ def test_all_application_session_construction_is_accounted_for():
     root=Path(__file__).parents[1]
     allowed={
         'create_async_engine': {'db/session.py','db/mintrud_reader.py','mintrud_catalog_cli.py',
-            'registry_applicability_inventory_cli.py','registry_applicability_reconciliation_cli.py'},
+            'registry_applicability_inventory_cli.py','registry_applicability_reconciliation_cli.py',
+            'services/competition_package_database_observer.py'},
         'async_sessionmaker': {'db/session.py'},
-        'AsyncSession': {'mintrud_catalog_cli.py', 'api/v1/mintrud_local_workflow.py', 'db/mintrud_reader.py'},
+        'AsyncSession': {'mintrud_catalog_cli.py', 'api/v1/mintrud_local_workflow.py', 'db/mintrud_reader.py',
+            'services/competition_package_database_observer.py'},
         'create_engine': set(), 'sessionmaker': set(), 'Session': set(),
     }
     for path in root.rglob('*.py'):
