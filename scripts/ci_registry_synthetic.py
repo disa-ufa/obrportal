@@ -34,8 +34,18 @@ NODES = (
 
 def validate_contract() -> None:
     text = WORKFLOW.read_text(encoding='utf-8')
-    assert 'docker compose exec -T backend pytest app/tests -q' in text
-    assert 'python scripts/ci_registry_synthetic.py' in text
+    required = 'python scripts/ci_auth_postgres.py --runner-container "$(docker compose ps -q backend)" --evidence runner-evidence/auth-pg -- app/tests -q'
+    commands = {
+        line.strip().removesuffix(chr(92)).rstrip()
+        for line in text.splitlines()
+    }
+    if required not in commands:
+        raise RuntimeError('Authorized backend pytest launcher missing')
+    if not {
+        'python scripts/ci_registry_synthetic.py',
+        'python scripts/ci_registry_synthetic.py --check-contract',
+    } <= commands:
+        raise RuntimeError('Registry CI qualification commands missing')
     for file in FULL_FILES:
         marker = f'--ignore=app/tests/{file}'
         if text.count(marker) != 1:
