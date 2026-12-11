@@ -42,7 +42,7 @@ REQUIRED_CI_COMMANDS = [
     "python scripts/check_release_readiness.py",
     "python scripts/check_release_versioning.py",
     "python scripts/check_release_candidate.py",
-    "docker compose exec -T backend pytest app/tests -q",
+    'python scripts/ci_auth_postgres.py --runner-container "$(docker compose ps -q backend)" --evidence runner-evidence/auth-pg -- app/tests -q',
     "python scripts/smoke_auth_rbac.py",
     "docker compose exec -T frontend npm run build",
     "python scripts/check_frontend_bundle_encoding.py",
