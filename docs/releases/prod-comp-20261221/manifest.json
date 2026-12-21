@@ -1,0 +1,25 @@
+{
+  "accepted_release_manifest_sha256": "9d766fd8bd84f7880e819bd0cddae684f46e0047efdd699518bf7a20402dc79c",
+  "backend_image_id": "sha256:9666fef1d7a8b887e70f9dbf9768ce52e92a1a423c0f0cddd2a316aaad0ea08f",
+  "database_revision": "20261221_production_merge",
+  "files_sha256": {
+    "backend/alembic/versions/20261202_private_pilot.py": "4fce4de6daa0fc72c1cd8f58982ed983726855f473ba17d85036b4d42e834c19",
+    "backend/alembic/versions/20261221_private_bridge.py": "d3a7c24f998411df19c951a8d88082e3ee76f7a471965541d9740d15d6e2a34a",
+    "backend/alembic/versions/20261221_production_merge.py": "ff3d9f487c6c39f3fbb65774e0532e7b6096a577c734dd02b1cdc46e9cb4390d",
+    "docs/releases/prod-comp-20261221/qualification/README.txt": "1802874fd13b2719a22b53e7fb4930fe19708e4f54c6cfed357258c5a719bb56",
+    "docs/releases/prod-comp-20261221/qualification/alembic/env.py": "df94aaf89304309e732daa0e7660c893eb1be3ae6e232963f3952f4d02dd147d",
+    "docs/releases/prod-comp-20261221/qualification/qualify.py": "ff6e8f8583691e0f7a1dbd492a349df122a2cb25dff26bf1ce6636a821b39638"
+  },
+  "frontend_image_id": "sha256:c7b7c6de632f50b1de5e2a2a79c91bb54bb34662bc2e2ed14ce849bc8cc65865",
+  "intake_at_release": "closed",
+  "migration_count": 73,
+  "purpose": "Historical production source snapshot; not a clean-install or deployment authorization",
+  "qualified_archive_sha256": "23edb2c1e3f1e29f5ba4d240f1d143479db18aa691dfa1b4360024760cd8fc07",
+  "runtime_source_files": {
+    "backend": 608,
+    "frontend": 377
+  },
+  "server_readback": "GIT.2A-R1: 1062/1062 accepted files; 3/3 production migrations; reported PASS",
+  "source_archive_sha256": "83b5f0777059d82d5a1c415327e5b28756d26fb95857af7a7b018dceffce76c3",
+  "source_commit": "666abc5689af000cf95e35fcee9199b6b011f49a"
+}
