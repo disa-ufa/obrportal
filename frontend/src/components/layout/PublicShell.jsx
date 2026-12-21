@@ -1,6 +1,7 @@
 import { BookOpen } from "lucide-react";
 import { useLocation } from "react-router-dom";
 import { CompetitionLandingContext } from "./CompetitionLandingContext";
+import { CompetitionBrandMark } from "../auth/CompetitionBrandMark";
 import { userHasRole } from "../../utils/adminState";
 import { AuthenticatedUserMenu } from "./AuthenticatedUserMenu";
 import { GuestAuthActions } from "./GuestAuthActions";
@@ -8,6 +9,7 @@ import { GuestAuthActions } from "./GuestAuthActions";
 const PUBLIC_NAV_ITEMS = [
   { key: "home", label: "Главная" },
   { key: "catalog", label: "Программы" },
+  { key: "distant-teacher", label: "Учитель дистанционного образования" },
   { key: "organization-info", label: "О центре" },
   { key: "faq", label: "Помощь" },
 ];
@@ -203,6 +205,28 @@ function Logo({ onClick }) {
   );
 }
 
+function CompetitionLogo({ onClick }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex min-w-0 items-center gap-2 text-left sm:gap-3"
+      aria-label="На главную конкурса"
+      data-testid="competition-header-brand"
+    >
+      <CompetitionBrandMark className="h-10 w-10 shrink-0 sm:h-14 sm:w-14 lg:h-10 lg:w-10 xl:h-14 xl:w-14" />
+      <span className="min-w-0">
+        <span className="block text-[13px] font-black leading-[1.15] tracking-tight text-[#111936] sm:text-[17px] lg:text-sm xl:text-[19px]">
+          Учитель дистанционного<br />образования
+        </span>
+        <span className="hidden text-[11px] font-medium text-slate-500 sm:block">
+          Республиканский конкурс
+        </span>
+      </span>
+    </button>
+  );
+}
+
 export function PortalPrimaryNavigation({
   currentPage,
   onPageChange,
@@ -256,6 +280,7 @@ export function PublicShell({
   children,
 }) {
   const { pathname } = useLocation();
+  const isCompetitionPage = /^\/distant-teacher(?:\/|$)/.test(pathname);
 
   const isCompetitionLanding =
     currentPage === "distant-teacher" &&
@@ -309,7 +334,11 @@ export function PublicShell({
     <main className="min-h-screen bg-[#f7faff] text-[#111936]">
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-xl">
         <div className="portal-container flex min-h-[68px] items-center justify-between gap-4">
-          <Logo onClick={() => onPageChange("home")} />
+          {isCompetitionPage ? (
+            <CompetitionLogo onClick={() => onPageChange("distant-teacher")} />
+          ) : (
+            <Logo onClick={() => onPageChange("home")} />
+          )}
 
           <PortalPrimaryNavigation
             currentPage={currentPage}

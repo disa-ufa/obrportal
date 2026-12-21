@@ -5,12 +5,13 @@ from app.services.competition_consent_rules import ACCEPTANCE_METHOD, validate_p
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Header
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.auth import get_current_user
+from app.services.competition_intake import intake_open, load_intake_enabled
 from app.db.session import get_db
 from app.models.user import User
 from app.models.competition import Competition, CompetitionApplication
@@ -50,23 +51,12 @@ async def _competition(session: AsyncSession, *, lock: bool = False):
     return competition
 
 
-def _require_registration_open(competition: Competition):
-    start = competition.applications_open_at
-    end = competition.applications_close_at
-    now = datetime.now(timezone.utc)
-
-    if (
-        competition.status != "registration"
-        or start is None
-        or end is None
-        or start.tzinfo is None
-        or end.tzinfo is None
-        or not (start <= now < end)
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail="registration_closed",
-        )
+async def _require_registration_open(session, competition: Competition):
+    enabled = await load_intake_enabled(session, competition.id)
+    now = (await session.execute(select(func.clock_timestamp()))).scalar_one()
+    if not intake_open(enabled, competition.status, competition.applications_open_at,
+                       competition.applications_close_at, now):
+        raise HTTPException(status_code=409, detail="registration_closed")
 
 
 async def _owned_application(
@@ -174,7 +164,7 @@ async def submit_my_application(
             raise HTTPException(409, "submission_consent_not_configured")
 
         competition = await _competition(session, lock=True)
-        _require_registration_open(competition)
+        await _require_registration_open(session, competition)
         application = await _owned_application(
             session, competition_id=competition.id,
             user_id=current_user.id, lock=True,
@@ -216,7 +206,7 @@ async def submit_my_application(
             consent_verified=verified, registration_open=True,
         )
         # Recheck wall time after all lock waits, before any state change.
-        _require_registration_open(competition)
+        await _require_registration_open(session, competition)
         application.status = "submitted"
         application.version += 1
         application.submitted_at = now

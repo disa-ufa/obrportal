@@ -11,6 +11,7 @@ import {
 } from "../api/client";
 import { EMPTY_ADMIN_DATA, userHasRole } from "../utils/adminState";
 import { adminPostLoginDestination } from "../lib/adminPostLoginDestination";
+import { competitionCabinetAfterLogin } from "../utils/competitionAuthIntent";
 
 function getPostAuthPublicPage(user) {
   if (userHasRole(user, "org_rep")) {
@@ -115,7 +116,7 @@ export function useAuthFlow({
         setCurrentPage("dashboard");
         await loadAdminData();
         if (competitionLogin) {
-          navigate("/distant-teacher", { replace: true });
+          navigate(competitionCabinetAfterLogin(currentUser), { replace: true });
         } else {
           navigate(adminPostLoginDestination(location.state?.from), { replace: true });
         }
@@ -127,7 +128,7 @@ export function useAuthFlow({
         }
 
         if (competitionLogin) {
-          navigate("/distant-teacher", { replace: true });
+          navigate(competitionCabinetAfterLogin(currentUser), { replace: true });
         } else {
           navigate(getPostAuthPublicPath(currentUser), { replace: true });
         }
@@ -159,17 +160,21 @@ export function useAuthFlow({
   }
 
   function handleLogout() {
+    const competitionLogout = /^\/distant-teacher(?:\/|$)/.test(location.pathname);
     clearToken();
     setUser(null);
     setRbac(null);
     setAdminData(EMPTY_ADMIN_DATA);
     setAdminDataLoadedAt("");
-    setCurrentPage("dashboard");
+    setCurrentPage(competitionLogout ? "distant-teacher" : "dashboard");
     setError("");
     setAuthLoading(false);
     setAdminLoading(false);
     setInitializingAuth(false);
     clearAllSelections();
+    if (competitionLogout) {
+      navigate("/distant-teacher", { replace: true });
+    }
   }
 
   return {

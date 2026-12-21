@@ -1,11 +1,14 @@
-import { ParticipantPackage, PackageSubmission } from './ParticipantPackage';
+import { ExpertRegistrationStatus } from "./ExpertRegistrationStatus";
+import { ParticipantPackage, PackageSubmission, participantPackageSummary, MaterialProgress, SubmittedMaterialPanel, displayMaterialSize, displayMaterialDate, submittedVideoLinks, safeMaterialLink } from './ParticipantPackage';
 import { registrationMembershipMessage } from "../utils/competitionRegistrationFlow";
 import { CommitteeRegistrationRegistry } from "./CommitteeRegistrationRegistry";
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, NavLink, useLocation } from 'react-router-dom';
+import { Link, NavLink, Navigate, useLocation } from 'react-router-dom';
 import { competitionWorkspaceApi as api } from '../api/client';
+import { packagePreview, nativePackageDownload } from '../api/materialPackageTransport';
 import { DistantTeacherPage } from './DistantTeacherPage';
 import { competitionHero } from '../api/competitionHero.mjs';
+import { intakeServerNow, intakeWindowOpen, withIntakeClock } from '../api/competitionIntake.mjs';
 import {
   UserRound,
   ShieldCheck,
@@ -17,7 +20,8 @@ import {
   Trophy,
   LockKeyhole,
   Check,
-  RefreshCw
+  RefreshCw,
+  ChevronDown
 } from 'lucide-react';
 import { COMPETITION_STAGE_LABELS as STAGES, COMPETITION_STATE_LABELS as STATES, workspaceError } from '../api/competitionWorkspace.mjs';
 
@@ -33,21 +37,38 @@ export function useCompetitionWorkspace() {
 }
 
 function Field({ label, ...props }) { return <label className="block text-sm font-semibold text-slate-700">{label}<input className={INPUT} {...props} /></label>; }
-function Files({ materials, act }) {
-  const [versions, setVersions] = useState({});
-  return <div className="space-y-3">{materials.map(m => <div key={m.id} className="rounded-xl bg-slate-50 p-3">
-    <div className="font-semibold">{m.original_filename} · версия {m.version_number} · {m.size_bytes} байт</div>
-    <div className="mt-2 flex gap-2"><button className={BTN} onClick={() => act(() => api.downloadMaterial(m.current_version_id), 'Файл получен', false)}>Скачать материал</button>
-      <button className={BTN} onClick={() => act(async () => setVersions(v => ({ ...v, [m.id]: true })), 'История показана', false)}>История версий</button></div>
-    {versions[m.id] && <MaterialVersions id={m.id} act={act} />}
-  </div>)}</div>;
-}
-function MaterialVersions({ id, act }) {
+function MaterialVersions({ id, act, legacy, zone, submittedVersionId }) {
   const [versions, setVersions] = useState(null), [error, setError] = useState('');
   useEffect(() => { let live = true; api.versions(id).then(v => { if (live) setVersions(v); }).catch(e => { if (live) setError(workspaceError(e)); }); return () => { live = false; }; }, [id]);
-  return <ul>{error && <li role="alert">{error}</li>}{!versions && !error && <li>Загрузка версий…</li>}{versions?.map(v => <li key={v.id} className="mt-2 flex items-center justify-between">Версия {v.version_number}: {v.original_filename}<button className={BTN} onClick={() => act(() => api.downloadMaterial(v.id), 'Файл получен', false)}>Скачать версию</button></li>)}</ul>;
+  return <ul className="space-y-2 rounded-lg bg-slate-50 p-3" data-material-version-history>
+    {error && <li role="alert">{error}</li>}
+    {!versions && !error && <li>Загрузка версий…</li>}
+    {versions?.length===0&&<li className="text-sm text-slate-500">История версий пуста.</li>}
+    {versions?.map(v => <li key={v.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2 last:border-b-0 last:pb-0 text-sm">
+      <div className="min-w-0 flex-1 basis-52">
+        <p className="font-semibold">Версия {v.version_number}{submittedVersionId&&v.id===submittedVersionId&&<span className="ml-2 text-xs font-medium text-green-700">Поданная версия</span>}</p>
+        <p className="[overflow-wrap:anywhere]">{v.original_filename}</p>
+        <p className="text-xs text-slate-500">{[displayMaterialSize(v.size_bytes),displayMaterialDate(v.created_at,zone)].filter(Boolean).join(' · ')}</p>
+      </div>
+      {v.technical_status==='ready'&&<button type="button" className={BTN} onClick={() => act(() => legacy?api.downloadMaterial(v.id):nativePackageDownload(v.id), 'Файл получен', false)}>Скачать версию</button>}
+    </li>)}
+  </ul>;
 }
-
+function CommitteeApplicationDetail({data,act,zone}){
+  const application=data.application;
+  if(!application)return null;
+  const draft=application.status==='draft';
+  return <div className="space-y-3" data-committee-package>
+    <h4 className="font-bold">Анкета участника</h4>
+    <dl className="grid gap-3 sm:grid-cols-2 text-sm">
+      {[[ 'ФИО',application.full_name],['Должность',application.position],['Организация',application.organization_name],['Муниципалитет',application.municipality],['Дата подачи',displayMaterialDate(application.submitted_at,zone)]].filter(([,v])=>v).map(([label,v])=><div key={label}><dt className="text-slate-500">{label}</dt><dd className="break-words font-medium">{v}</dd></div>)}
+    </dl>
+    <h4 className="font-semibold">{draft?'Загруженные материалы черновика':'Поданный комплект'}</h4>
+    {!draft&&data.sealed!==true?<p role="status" className="text-sm text-amber-800">Зафиксированный комплект не найден. Текущие файлы не подменяют поданные материалы.</p>:
+      <SubmittedMaterialPanel files={data.materials} sections={draft?null:data.profile} links={draft?null:data.links}
+        submitted={!draft} zone={zone} history={file=><MaterialVersions id={file.id} act={act} legacy={file.legacy===true} zone={zone} submittedVersionId={draft?null:file.version_id}/>}/>}
+  </div>;
+}
 
 function ParticipantHeader({ user, publicSnapshot }) {
   const hero = competitionHero(publicSnapshot, Date.now());
@@ -82,21 +103,13 @@ function ParticipantHeader({ user, publicSnapshot }) {
     </div>
     <p className="mt-3 text-xs text-slate-500">
       {hero.timezone && (hero.timezone === 'Екатеринбург' ? 'Время Уфы (МСК+2). ' : 'Часовой пояс: ' + hero.timezone + '. ')}
-      Демонстрационный режим конкурса.
+      {publicSnapshot?.synthetic !== false && 'Локальный стенд.'}
     </p>
   </div>;
 }
 
 function isApplicationWindowOpen(configuration, now = Date.now()) {
-  const start = Date.parse(configuration?.applications_open_at);
-  const end = Date.parse(configuration?.applications_close_at);
-
-  return configuration?.status === 'registration' &&
-    Number.isFinite(start) &&
-    Number.isFinite(end) &&
-    start < end &&
-    start <= now &&
-    now < end;
+  return intakeWindowOpen(configuration, now);
 }
 
 function participantReadiness({
@@ -584,7 +597,7 @@ function ParticipantApplication({
   </section>;
 }
 
-function participantEventHistory(history, application) {
+function participantEventHistory(history, application, reviewHistory = []) {
   const events = [];
 
   const labels = {
@@ -660,6 +673,35 @@ function participantEventHistory(history, application) {
       date: application.submitted_at,
       time: timestamp(application.submitted_at),
       order: events.length
+    });
+  }
+
+  // Actual review audit events returned by the participant's result endpoint.
+  if (application && Array.isArray(reviewHistory)) {
+    const reviewLabels = {
+      admitted: {
+        title: 'Конкурсная заявка допущена',
+        description: 'Оргкомитет допустил конкурсную работу к оцениванию.',
+        tone: 'success'
+      },
+      rejected: {
+        title: 'Конкурсная заявка отклонена',
+        description: 'Оргкомитет принял решение по конкурсной заявке.',
+        tone: 'danger'
+      }
+    };
+    reviewHistory.forEach((entry, index) => {
+      if (entry?.kind !== 'application_review') return;
+      const snapshot = entry.after_snapshot;
+      if (!snapshot || !Object.hasOwn(reviewLabels, snapshot.status)) return;
+      events.push({
+        key: 'application-review-' + index,
+        ...reviewLabels[snapshot.status],
+        reason: typeof snapshot.reason === 'string' ? snapshot.reason : '',
+        date: typeof entry.occurred_at === 'string' ? entry.occurred_at : null,
+        time: timestamp(entry.occurred_at),
+        order: events.length
+      });
     });
   }
 
@@ -1023,7 +1065,7 @@ function participantUnifiedAction({
       'results', 'Результаты доступны',
       'Посмотрите результаты конкурса',
       'В кабинете доступны опубликованные итоги вашего участия.',
-      'result', 'Посмотреть результаты', 3
+      'result', 'Посмотреть результаты', 4
     );
 
   switch (application?.status) {
@@ -1046,9 +1088,9 @@ function participantUnifiedAction({
     case 'admitted':
       return view(
         'admitted', 'Конкурсная заявка допущена',
-        'Ожидайте результатов этапа',
-        'Следите за сообщениями организаторов.',
-        null, null, 2
+        'Ваша работа допущена к оцениванию',
+        'Оргкомитет принял положительное решение. Опубликованные результаты появятся в личном кабинете.',
+        null, null, 3
       );
 
     case 'rejected':
@@ -1077,8 +1119,8 @@ function participantUnifiedAction({
     const start = Date.parse(configuration?.applications_open_at);
     const end = Date.parse(configuration?.applications_close_at);
 
-    if (Number.isFinite(start) &&
-        Number.isFinite(end) && start < end && now < start)
+    if (configuration?.applications_enabled === true && Number.isFinite(start) &&
+        Number.isFinite(end) && start < end && intakeServerNow(configuration, now) < start)
       return view(
         'not-open', 'Регистрация одобрена',
         'Ожидайте начала приёма заявок',
@@ -1088,7 +1130,7 @@ function participantUnifiedAction({
 
     return view(
       'closed', 'Подача сейчас недоступна',
-      Number.isFinite(end) && now >= end
+      Number.isFinite(end) && intakeServerNow(configuration, now) >= end
         ? 'Срок подачи заявки истёк'
         : 'Приём заявок не открыт',
       'Сохранённые сведения и материалы остаются в кабинете.',
@@ -1154,7 +1196,7 @@ function participantUnifiedAction({
 
   if (readiness.canSubmit)
     return view(
-      'submit', 'Заявка готова к проверке',
+      'submit', 'Заявка готова к отправке',
       'Отправьте конкурсную заявку',
       'Проверьте подготовленный комплект и подтвердите окончательную отправку.',
       'submission', 'Проверить и отправить', 1
@@ -1259,7 +1301,7 @@ function participantCanAutoRefresh({
     !loadError;
 }
 
-function Participant({ overview, act: runAction, revision, user, busy, reload }) {
+function Participant({ overview, act: runAction, revision, user, busy, reload, intakeConfiguration }) {
   const [application, setApplication] = useState(null), [form, setForm] = useState({ position: '', organization_name: '', municipality: '' });
   const [materials, setMaterials] = useState([]), [consent, setConsent] = useState(null), [accepted, setAccepted] = useState(false), [file, setFile] = useState(null), [slot, setSlot] = useState('main'), [result, setResult] = useState(null);
   const authorized = overview.roles.includes('competition_participant');
@@ -1357,7 +1399,7 @@ function Participant({ overview, act: runAction, revision, user, busy, reload })
     form,
     consent,
     materials,
-    configuration: overview.configuration,
+    configuration: intakeConfiguration,
   });
 
   const selectedFileValid = Boolean(file) &&
@@ -1376,13 +1418,13 @@ function Participant({ overview, act: runAction, revision, user, busy, reload })
       form,
       consent,
       materials,
-      configuration: overview.configuration,
+      configuration: intakeConfiguration,
     });
 
     if (busy || file || !current.canSubmit) return;
 
     if (!window.confirm(
-      'Подать тестовую конкурсную заявку? После подачи редактирование заявки будет недоступно.'
+      overview?.configuration?.synthetic === false ? 'Подать конкурсную заявку? После подачи редактирование заявки будет недоступно.' : 'Подать тестовую конкурсную заявку? После подачи редактирование заявки будет недоступно.'
     )) return;
 
     act(
@@ -1398,10 +1440,9 @@ function Participant({ overview, act: runAction, revision, user, busy, reload })
 
   const events = participantEventHistory(
     history,
-    ready ? application : null
+    ready ? application : null,
+    ready ? result?.review_history : []
   );
-
-  const latestEvent = events[0] ?? null;
 
 
   const initialValues = participantInitialForm(application, registrationForm);
@@ -1627,7 +1668,7 @@ function Participant({ overview, act: runAction, revision, user, busy, reload })
     readiness,
     registrationForm,
     consent,
-    configuration: overview.configuration,
+    configuration: intakeConfiguration,
     fileSelected: Boolean(file),
     consentPending
   });
@@ -1752,20 +1793,19 @@ function Participant({ overview, act: runAction, revision, user, busy, reload })
   }
 
   const unifiedDeadline =
-    overview.configuration?.applications_close_at
+    intakeConfiguration?.applications_close_at
       ? participantDeadlineLabel(
-          overview.configuration.applications_close_at,
-          overview.configuration.timezone
+          intakeConfiguration.applications_close_at,
+          intakeConfiguration.timezone
         )
       : null;
 
   const unifiedPreparationAvailable =
     ready && Boolean(application);
 
-  const latestUnifiedEvent =
-    !historyFailed && events.length > 0
-      ? events[0]
-      : null;
+  const latestUnifiedEvent = events[0] ?? null;
+  const partialHistory = historyLoading || historyFailed || Boolean(loadError) ||
+    events.some(event => event.time === null);
 
 
 return <div
@@ -1819,21 +1859,8 @@ return <div
           {unifiedAction.description}
         </p>
         {['materials','submit'].includes(unifiedAction.code) &&
-          packageReady && packageReady.application_version === application?.version &&
-          <div className="mt-3 space-y-2">
-            <p className="text-sm font-semibold text-slate-700">
-              Обязательных файлов загружено: {packageReady.accepted_required_count} из {packageReady.required_count}
-            </p>
-            <div role="progressbar"
-              aria-label="Комплектность пакета"
-              aria-valuemin={0}
-              aria-valuemax={packageReady.required_count}
-              aria-valuenow={packageReady.accepted_required_count}
-              className="h-2.5 overflow-hidden rounded-full bg-slate-200">
-              <div className="h-full rounded-full bg-green-600"
-                style={{width:Math.min(100,100*packageReady.accepted_required_count/Math.max(1,packageReady.required_count))+'%'}}/>
-            </div>
-          </div>}
+          application?.status==='draft' &&
+          <div className="mt-3"><MaterialProgress application={application} ready={packageReady} compact/></div>}
       </div>
 
       {unifiedAction.panel === 'register'
@@ -1996,10 +2023,10 @@ return <div
         </div>
 
         {consent ? <>
-          <div className="rounded-xl border border-amber-100 bg-amber-50 p-4 text-sm leading-6 text-amber-900">
+          {consent.synthetic !== false && <div className="rounded-xl border border-amber-100 bg-amber-50 p-4 text-sm leading-6 text-amber-900">
             Тестовый документ. Не является юридически
             утверждённым согласием для официального конкурса.
-          </div>
+          </div>}
 
           <div className="whitespace-pre-wrap break-words rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm leading-7 text-slate-700">
             {consent.content}
@@ -2033,7 +2060,7 @@ return <div
                 />
 
                 <span>
-                  Я ознакомился с показанной тестовой
+                  Я ознакомился с показанной {consent.synthetic !== false ? 'тестовой ' : ''}
                   редакцией документа и явно подтверждаю
                   своё согласие.
                 </span>
@@ -2045,7 +2072,7 @@ return <div
                 disabled={!accepted || busy || !consent.revision_id}
                 onClick={() => act(
                   () => api.acceptConsent(consent.revision_id),
-                  'Тестовое согласие сохранено'
+                  consent.synthetic === false ? 'Согласие сохранено' : 'Тестовое согласие сохранено'
                 )}
               >
                 <Check size={18}/>
@@ -2053,7 +2080,7 @@ return <div
               </button>
             </>}
         </> : <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
-          Действующая тестовая редакция ещё не настроена
+          Действующая {overview?.configuration?.synthetic !== false ? 'тестовая ' : ''}редакция ещё не настроена
           организатором.
         </p>}
       </section>
@@ -2109,7 +2136,7 @@ return <div
             <div id="participant-submission" data-participant-submission="true">
               <PackageSubmission ready={packageReady?.application_version === application.version
                 ? {...packageReady, ready: readiness.canSubmit}
-                : null} application={application} onChanged={refreshPackageSubmission}/>
+                : null} application={application} zone={overview.configuration?.timezone} onChanged={refreshPackageSubmission}/>
             </div>
 
           </fieldset>
@@ -2146,7 +2173,7 @@ return <div
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="rounded-xl bg-blue-50 p-5">
               <p className="text-sm text-slate-600">
-                Место в тестовом рейтинге
+                Место в рейтинге
               </p>
 
               <p className="mt-2 text-3xl font-black text-blue-700">
@@ -2165,21 +2192,17 @@ return <div
             </div>
           </div>
 
-          <p className="text-sm text-amber-900">
-            Тестовые результаты не являются официальными итогами.
-          </p>
-
-          <button
+          {result.synthetic === true && <button
             type="button"
             className={PRIMARY_BTN}
             onClick={() => act(
               () => api.resultDocument(),
-              'Тестовый документ получен',
+              'Документ локального стенда получен',
               false
             )}
           >
-            Скачать тестовый документ
-          </button>
+            Скачать документ локального стенда
+          </button>}
         </> : <div className="rounded-xl bg-slate-50 p-6 text-center">
           <Trophy size={32} className="mx-auto text-slate-400"/>
 
@@ -2193,31 +2216,9 @@ return <div
           </p>
         </div>}
 
-        {result?.review_history?.length > 0 &&
-          <div className="space-y-3">
-            <h3 className="font-semibold">
-              История рассмотрения заявки
-            </h3>
-
-            {result.review_history.map((h, i) =>
-              <div key={i}
-                className="rounded-xl bg-slate-50 p-4 text-sm"
-              >
-                <p className="font-medium">
-                  Решение оргкомитета:
-                  {' '}
-                  {STATES[h.after_snapshot?.status] ?? 'Статус уточняется'}
-                </p>
-
-                {h.after_snapshot?.reason &&
-                  <p className="mt-2 break-words text-slate-600">
-                    {h.after_snapshot.reason}
-                  </p>
-                }
-              </div>
-            )}
-          </div>
-        }
+        <button type="button" className={BTN} onClick={() => openUnifiedPanel('history')}>
+          История участия
+        </button>
       </section>
 
         </div>}
@@ -2245,11 +2246,11 @@ return <div
               {unifiedDeadline}
             </p>
             {unifiedAction.code === 'not-open' &&
-              overview.configuration.applications_open_at &&
+              intakeConfiguration.applications_open_at &&
               <p className="mt-1 text-xs text-slate-500">
                 Начало приёма: {formatCompetitionDate(
-                  overview.configuration.applications_open_at,
-                  overview.configuration.timezone
+                  intakeConfiguration.applications_open_at,
+                  intakeConfiguration.timezone
                 )}
               </p>}
           </div>
@@ -2275,7 +2276,7 @@ return <div
         </button>
       </div>
 
-      <section className={BOX}>
+      <section className={BOX} data-participant-profile="true">
         <h3 className="text-lg font-bold">Личные данные</h3>
         <dl className="grid gap-4 sm:grid-cols-2">
           <div>
@@ -2308,14 +2309,15 @@ return <div
 
             <div className="mt-3 rounded-xl bg-slate-50 p-3 text-sm">
 
-              {authorized
-                ? <p className="flex items-center gap-2 font-semibold text-green-700">
-                    <ShieldCheck size={18}/>
-                    Регистрационная анкета одобрена
-                  </p>
-                : <p className="font-semibold text-slate-700">
-                    Регистрационная анкета отправлена
-                  </p>}
+              <p className={'flex items-center gap-2 font-semibold ' +
+                (authorized ? 'text-green-700' : 'text-slate-700')}>
+                {authorized && <ShieldCheck size={18}/>}
+                {authorized ? 'Регистрационная анкета одобрена' :
+                  membership?.state === 'rejected' ? 'Регистрация отклонена' :
+                  membership?.state === 'revoked' ? 'Допуск отозван' :
+                  membership?.state === 'pending' ? 'Регистрационная анкета отправлена' :
+                  'Статус регистрации уточняется'}
+              </p>
 
               {registrationForm.accepted_at &&
                 <p className="mt-2 text-slate-600">
@@ -2344,10 +2346,27 @@ return <div
               Сведения первоначальной регистрации сохраняются в неизменном виде.
               Если необходимо исправить регистрационные сведения, обратитесь в оргкомитет конкурса.
             </p>
-          </> : <p className="mt-2 text-sm text-slate-600">
-            Сведения первоначальной регистрационной анкеты недоступны.
-            {authorized && ' При необходимости заполните конкурсную анкету вручную.'}
-          </p>}
+          </> : <>
+            <p className="mt-2 text-sm text-slate-600">
+              Первоначальная регистрационная анкета недоступна.
+              {ready && application?.status === 'draft' &&
+                ' При необходимости уточните сведения в черновике конкурсной анкеты.'}
+              {ready && !application && ' Заполните конкурсную анкету при открытом приёме заявок.'}
+            </p>
+            {ready && application && <div className="mt-4 rounded-xl bg-slate-50 p-4">
+              <h4 className="text-sm font-semibold">Сведения конкурсной анкеты</h4>
+              <dl className="mt-3 grid gap-3 sm:grid-cols-2">
+                {[
+                  ['Муниципалитет', application.municipality],
+                  ['Должность', application.position],
+                  ['Образовательная организация', application.organization_name],
+                ].map(([label, value]) => <div key={label} className="min-w-0">
+                  <dt className="text-xs text-slate-500">{label}</dt>
+                  <dd className="mt-1 break-words text-sm font-semibold">{value || 'Не указано'}</dd>
+                </div>)}
+              </dl>
+            </div>}
+          </>}
         </div>
 
       </section>
@@ -2365,9 +2384,9 @@ return <div
           Ваше участие
         </h3>
 
-        <ol className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <ol className="grid grid-cols-2 gap-2 sm:grid-cols-5">
 
-          {['Регистрация','Подготовка','Рассмотрение','Итоги']
+          {['Регистрация','Подготовка','Рассмотрение заявки','Оценивание','Итоги']
             .map((label, index) => {
 
               const complete = index < unifiedAction.stage;
@@ -2438,9 +2457,7 @@ return <div
             <span className="min-w-0 flex-1 text-sm">
               Конкурсные материалы
               <span className="block text-xs text-slate-500">
-                {packageReady?.application_version === application?.version && packageReady
-                  ? `Обязательных файлов загружено: ${packageReady.accepted_required_count} из ${packageReady.required_count}`
-                  : 'Проверяем комплектность…'}
+                {participantPackageSummary(application, packageReady)}
               </span>
             </span>
             <button type="button" className={BTN}
@@ -2462,9 +2479,11 @@ return <div
             <button type="button" className={BTN}
               onClick={() => openUnifiedPanel('submission')}>
               {
-      readiness.canSubmit && !file && !consentPending
-        ? 'Проверить и отправить'
-        : 'Посмотреть готовность'
+      application?.status !== 'draft'
+        ? 'Посмотреть состояние'
+        : readiness.canSubmit && !file && !consentPending
+          ? 'Проверить и отправить'
+          : 'Посмотреть готовность'
     }
             </button>
           </div>
@@ -2484,9 +2503,9 @@ return <div
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-sm font-semibold text-slate-900">
-            {latestUnifiedEvent
-              ? 'Последнее сообщение'
-              : 'История участия'}
+            {accessibleUnifiedPanel === 'history' || !latestUnifiedEvent
+              ? 'История участия'
+              : partialHistory ? 'Последнее доступное сообщение' : 'Последнее сообщение'}
           </h3>
 
           <button type="button" className={BTN}
@@ -2502,7 +2521,7 @@ return <div
           accessibleUnifiedPanel !== 'history' &&
           <ParticipantEvent
             event={latestUnifiedEvent}
-            timezone={overview.configuration.timezone}/>}
+            timezone={intakeConfiguration.timezone}/>}
 
         <div
           id="participant-unified-history"
@@ -2518,7 +2537,7 @@ return <div
         История вашего участия
       </h3>
       <p className="mt-1 text-sm text-slate-600">
-        Регистрация, решения оргкомитета и отправка конкурсной заявки.
+        Регистрация, подача конкурсной заявки и решения оргкомитета.
       </p>
     </div>
 
@@ -2547,42 +2566,13 @@ return <div
       <ParticipantEvent
         key={event.key}
         event={event}
-        timezone={overview.configuration?.timezone}
+        timezone={intakeConfiguration?.timezone}
       />
     )}
   </div>}
 
 </section>
 
-          {ready && <>
-
-            {result?.review_history?.length > 0 &&
-          <div className="space-y-3">
-            <h3 className="font-semibold">
-              История рассмотрения заявки
-            </h3>
-
-            {result.review_history.map((h, i) =>
-              <div key={i}
-                className="rounded-xl bg-slate-50 p-4 text-sm"
-              >
-                <p className="font-medium">
-                  Решение оргкомитета:
-                  {' '}
-                  {STATES[h.after_snapshot?.status] ?? 'Статус уточняется'}
-                </p>
-
-                {h.after_snapshot?.reason &&
-                  <p className="mt-2 break-words text-slate-600">
-                    {h.after_snapshot.reason}
-                  </p>
-                }
-              </div>
-            )}
-          </div>
-        }
-
-          </>}
 
         </div>
 
@@ -2674,15 +2664,14 @@ function validCompetitionFields(form, requirePeriod = false) {
 }
 
 function configurationPayload(configuration, fields, target) {
-  const values = configuration.status === 'draft'
-    ? fields
-    : configuration;
+  const values = fields;
 
   return {
     title: values.title,
     timezone: values.timezone,
     applications_open_at: values.applications_open_at ?? null,
     applications_close_at: values.applications_close_at ?? null,
+    applications_enabled: values.applications_enabled === true,
     status: target,
     expected_version: configuration.version,
   };
@@ -2702,22 +2691,8 @@ function canTransitionCompetition(overview, target) {
 
   const index = COMPETITION_LIFECYCLE.indexOf(config.status);
 
-  const reopening = config.status === 'review' &&
-    target === 'registration';
-
-  if (index < 0 ||
-      (!reopening &&
-        COMPETITION_LIFECYCLE[index + 1] !== target)) return false;
-
-  if (reopening) {
-    const start = Date.parse(config.applications_open_at);
-    const end = Date.parse(config.applications_close_at);
-    const now = Date.now();
-
-    if (!Number.isFinite(start) ||
-        !Number.isFinite(end) ||
-        now < start || now >= end) return false;
-  }
+  if (index < 0 || COMPETITION_LIFECYCLE[index + 1] !== target) return false;
+  if (target === 'final' && isApplicationWindowOpen(config)) return false;
 
   if (target === 'registration') {
     return Boolean(config.active_consent_revision_id) &&
@@ -2729,25 +2704,89 @@ function canTransitionCompetition(overview, target) {
 
 function canReviewApplication(overview, row, userId) {
   return overview?.can_manage === true &&
-    overview.configuration?.status === 'review' &&
+    ['registration', 'review'].includes(overview.configuration?.status) &&
     Boolean(userId) &&
     Boolean(row?.id) &&
     row.user_id !== userId &&
     ['submitted', 'under_review'].includes(row.status);
 }
 
+export function committeeFinalAssessment(assignment) {
+  // Draft data is deliberately not rendered, even if a future API sends it.
+  if (assignment?.finalized !== true) return null;
+  const assessment = assignment.assessment;
+  if (!assessment || !Array.isArray(assessment.criteria) ||
+      !assessment.scores || typeof assessment.scores !== 'object' ||
+      Array.isArray(assessment.scores) || typeof assessment.comment !== 'string' ||
+      assessment.criteria.some(c => !c || typeof c.label !== 'string') ||
+      Object.values(assessment.scores).some(value => !Number.isInteger(value))) return null;
+  const summary = expertDraftSummary(assessment.criteria, assessment.scores);
+  if (!summary.complete) return null;
+  return { criteria: assessment.criteria, scores: summary.scores,
+    comment: assessment.comment, total: summary.total, maximum: summary.maximum };
+}
+
+export function CommitteeExpertAssessments({ assignments }) {
+  const count = assignments.length;
+  const completed = assignments.filter(j => j.finalized === true).length;
+  return <div data-committee-expert-assessments="true" className="space-y-2">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h4 className="font-semibold text-slate-800">Назначенные эксперты ({count})</h4>
+      {count > 0 && <span className={'rounded-full px-3 py-1 text-xs font-semibold ' +
+        (completed === count ? 'bg-green-100 text-green-800' : 'bg-white text-slate-600')}>
+        Завершено: {completed} из {count}
+      </span>}
+    </div>
+    {count === 0
+      ? <p className="text-sm text-slate-600">Эксперты пока не назначены.</p>
+      : <div className="divide-y divide-slate-200 rounded-xl bg-white px-3">
+        {assignments.map(j => {
+          const state = EXPERT_STATES[j.finalized ? 'completed' : j.in_progress === true ? 'in_progress' : 'pending'];
+          const assessment = committeeFinalAssessment(j);
+          return <div key={j.expert_user_id} className="space-y-1.5 py-2 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="min-w-0 break-words font-medium text-slate-800">{j.full_name}</span>
+              <div className="flex flex-wrap items-center gap-3">
+                {assessment && <span className="font-bold tabular-nums text-slate-900">{assessment.total} / {assessment.maximum}</span>}
+                <span className={'rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset ' + state.color}>{state.label}</span>
+              </div>
+            </div>
+            {assessment && <details className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+              <summary className="cursor-pointer font-semibold text-blue-700">Экспертное заключение</summary>
+              <dl className="mt-3 divide-y divide-slate-200">
+                {assessment.criteria.map(c => <div key={c.code} className="flex items-start justify-between gap-3 py-2">
+                  <dt className="min-w-0 break-words text-slate-700">{(c.label === 'ТЕСТ: ясность' ? 'Ясность' : c.label === 'ТЕСТ: методика' ? 'Методика' : c.label === 'ТЕСТ: представление' ? 'Представление' : c.label)}</dt>
+                  <dd className="shrink-0 font-semibold tabular-nums text-slate-900">{assessment.scores[c.code]} / {c.max}</dd>
+                </div>)}
+              </dl>
+              <div className="mt-3 border-t border-slate-200 pt-3">
+                <p className="font-semibold text-slate-800">Комментарий эксперта</p>
+                <p className="mt-1 whitespace-pre-wrap break-words text-slate-600">{assessment.comment.trim() ? assessment.comment : 'Комментарий не оставлен'}</p>
+              </div>
+            </details>}
+            {j.finalized && !assessment && <p className="text-xs text-amber-800">Баллы заключения недоступны.</p>}
+          </div>;
+        })}
+      </div>}
+  </div>;
+}
+
+function availableExpertsForApplication(row, approvedExperts) {
+  if (!Array.isArray(row?.assigned_experts) || !Array.isArray(approvedExperts)) return [];
+  if (row.assigned_experts.some(j => !j || typeof j.expert_user_id !== 'string' || typeof j.full_name !== 'string' || typeof j.finalized !== 'boolean')) return [];
+  const assigned = new Set(row.assigned_experts.map(j => j.expert_user_id));
+  return approvedExperts.filter(m => m.user_id && m.user_id !== row.user_id && !assigned.has(m.user_id) &&
+    m.role_code === 'competition_expert' && m.state === 'approved');
+}
+
 function canAssignApplication(overview, row, expertId, approvedExperts) {
   return overview?.can_manage === true &&
-    overview.configuration?.status === 'review' &&
+    ['registration', 'review'].includes(overview.configuration?.status) &&
     row?.status === 'admitted' &&
     Boolean(row.id) &&
     Boolean(expertId) &&
     Array.isArray(approvedExperts) &&
-    approvedExperts.some(m =>
-      m.user_id === expertId &&
-      m.role_code === 'competition_expert' &&
-      m.state === 'approved'
-    );
+    availableExpertsForApplication(row, approvedExperts).some(m => m.user_id === expertId);
 }
 
 function Configuration({ overview, act, revision }) {
@@ -2767,27 +2806,22 @@ function Configuration({ overview, act, revision }) {
   }
 
   const draft = configuration.status === 'draft';
+  const intakeEditable = ['draft', 'registration', 'review'].includes(configuration.status);
   const stageIndex = COMPETITION_LIFECYCLE.indexOf(configuration.status);
   const fields = [
-    'title', 'timezone', 'applications_open_at', 'applications_close_at',
+    'title', 'timezone', 'applications_open_at', 'applications_close_at', 'applications_enabled',
   ];
 
-  const dirty = draft && fields.some(key =>
+  const dirty = intakeEditable && fields.some(key =>
     (form[key] ?? null) !== (configuration[key] ?? null)
   );
 
-  const valid = validCompetitionFields(form);
+  const valid = validCompetitionFields(form, !draft || form.applications_enabled === true);
   const periodReady = validCompetitionFields(configuration, true);
 
   const next = COMPETITION_LIFECYCLE[stageIndex + 1];
 
   const nextAllowed = canTransitionCompetition(overview, next);
-
-  const reopenAllowed = configuration.status === 'review' &&
-    canTransitionCompetition(overview, 'registration');
-
-  const reopeningMessage =
-    'Приём заявок будет открыт повторно. Ранее поданные заявки, назначения экспертов и оценки сохранятся. Оценивание будет приостановлено.';
 
   const criteria = configuration.criteria ?? [];
 
@@ -2796,23 +2830,23 @@ function Configuration({ overview, act, revision }) {
   );
 
   const effects = {
-    registration: 'Открывается этап приёма заявок. Название, сроки и часовой пояс будут зафиксированы.',
-    review: 'Приём новых заявок прекращается. Оргкомитет сможет рассматривать работы и назначать экспертов.',
-    final: 'Оценивание прекращается. Сервер проверит, что все заявки рассмотрены и оценки завершены.',
+    registration: 'Начинается следующий этап. Название и часовой пояс фиксируются. Приём зависит от переключателя и сроков.',
+    review: 'Рассмотрение и оценивание продолжаются. Состояние приёма заявок не меняется.',
+    final: 'Приём должен быть закрыт. Сервер проверит, что все заявки рассмотрены и оценки завершены.',
     closed: 'Конкурс закрывается. Сервер проверит наличие опубликованных результатов.',
   };
 
   function updateField(key, value) {
-    if (!draft) return;
+    if (!intakeEditable || (!draft && ['title', 'timezone'].includes(key))) return;
     setConfirmation(null);
     setForm(previous => ({ ...previous, [key]: value }));
   }
 
   function saveSettings() {
-    if (!draft || !dirty || !valid) return;
+    if (!intakeEditable || !dirty || !valid) return;
 
     act(() => api.configure(
-      configurationPayload(configuration, form, 'draft')
+      configurationPayload(configuration, form, configuration.status)
     ), 'Настройки конкурса сохранены');
   }
 
@@ -2841,7 +2875,7 @@ function Configuration({ overview, act, revision }) {
         configurationPayload(configuration, configuration, target)
       );
       setConfirmation(null);
-    }, target === 'registration' && configuration.status === 'review' ? 'Приём заявок повторно открыт' : 'Этап конкурса изменён');
+    }, 'Этап конкурса изменён');
   }
 
   return <div data-competition-settings="true" className="space-y-5">
@@ -2906,7 +2940,7 @@ function Configuration({ overview, act, revision }) {
 
       {!draft && <p className="flex items-start gap-3 rounded-xl bg-slate-50 p-4 text-sm text-slate-700">
         <LockKeyhole size={18} className="shrink-0 text-slate-500"/>
-        Основные параметры зафиксированы после открытия регистрации.
+        Название и часовой пояс зафиксированы после подготовки конкурса.
       </p>}
 
       <Field
@@ -2923,12 +2957,18 @@ function Configuration({ overview, act, revision }) {
         onChange={e => updateField('timezone', e.target.value)}
       />
 
+      <label className="flex items-center gap-3 text-sm font-semibold text-slate-700">
+        <input type="checkbox" role="switch" checked={form.applications_enabled === true}
+          disabled={!intakeEditable} onChange={e => updateField('applications_enabled', e.target.checked)} />
+        Приём заявок
+      </label>
+      <p className="text-sm text-slate-600">{isApplicationWindowOpen(configuration) ? 'Приём сейчас открыт' : 'Приём сейчас закрыт'}. Этап конкурса не меняется при сохранении этих параметров.</p>
       <div className="grid gap-4 md:grid-cols-2">
         {[
-          ['applications_open_at', 'Начало приёма заявок'],
+          ['applications_open_at' , 'Начало приёма заявок'],
           ['applications_close_at', 'Окончание приёма заявок'],
         ].map(([key, label]) => <div key={key} className="space-y-2">
-          {draft
+          {intakeEditable
             ? <Field
                 label={label}
                 value={form[key] ?? ''}
@@ -2942,7 +2982,7 @@ function Configuration({ overview, act, revision }) {
               />
           }
 
-          {draft && <p className="text-xs text-slate-500">
+          {intakeEditable && <p className="text-xs text-slate-500">
             В часовом поясе конкурса: {formatCompetitionDate(form[key], form.timezone)}
           </p>}
         </div>)}
@@ -2950,11 +2990,11 @@ function Configuration({ overview, act, revision }) {
 
       <p className="text-xs leading-5 text-slate-500">
         Время показывается в часовом поясе конкурса.
-        {draft && ' При настройке дат укажите ISO 8601 с явным смещением UTC.'}
+        {intakeEditable && ' При настройке дат укажите ISO 8601 с явным смещением UTC.'}
         {' '}Момент окончания не входит в период приёма.
       </p>
 
-      {draft && <>
+      {intakeEditable && <>
         {!valid && <p role="alert" className="text-sm text-red-700">
           Проверьте название, часовой пояс и даты. Начало должно быть раньше окончания.
         </p>}
@@ -2985,15 +3025,12 @@ function Configuration({ overview, act, revision }) {
         Текущий этап: <b>{STAGES[configuration.status] ?? 'Неизвестен'}</b>
       </p>
 
-      {(nextAllowed || reopenAllowed) ? <>
+      {nextAllowed ? <>
         {nextAllowed && <>
         <div className="rounded-xl border border-amber-100 bg-amber-50 p-4 text-sm leading-6 text-amber-900">
           <p className="font-bold">Следующий этап: {STAGES[next]}</p>
           <p className="mt-2">{effects[next]}</p>
-          <p className="mt-2">Повторное открытие приёма возможно на этапе рассмотрения работ, если установленный срок ещё не истёк.</p>
-          {next === 'review' && <p className="mt-2">
-            Переход прекращает приём заявок даже до плановой даты окончания.
-          </p>}
+
         </div>
 
         <button type="button" className={PRIMARY_BTN}
@@ -3005,24 +3042,6 @@ function Configuration({ overview, act, revision }) {
 
         </>}
 
-        {reopenAllowed && <div
-          data-competition-reopen-registration="true"
-          className="space-y-3 rounded-xl border border-blue-200 bg-blue-50 p-4"
-        >
-          <h3 className="font-bold text-slate-900">
-            Повторное открытие приёма заявок
-          </h3>
-          <p className="text-sm leading-6 text-slate-700">
-            {reopeningMessage}
-          </p>
-          <button type="button" className={PRIMARY_BTN}
-            disabled={dirty || Boolean(confirmation)}
-            onClick={() => beginTransition('registration')}
-          >
-            Повторно открыть приём заявок
-          </button>
-        </div>}
-
         {confirmation && <div
           data-stage-confirmation="true"
           className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4"
@@ -3031,7 +3050,7 @@ function Configuration({ overview, act, revision }) {
             Подтвердите переход на этап «{STAGES[confirmation.target]}».
           </p>
           <p className="text-sm text-amber-900">
-            {confirmation.target === 'registration' && configuration.status === 'review' ? reopeningMessage : effects[confirmation.target]} Сервер повторно проверит допустимость операции.
+            {effects[confirmation.target]} Сервер повторно проверит допустимость операции.
           </p>
           <div className="flex flex-wrap gap-2">
             <button type="button" className={PRIMARY_BTN}
@@ -3048,8 +3067,8 @@ function Configuration({ overview, act, revision }) {
         </div>}
       </> : <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">
         {draft && (!periodReady || !configuration.active_consent_revision_id)
-          ? 'Сначала сохраните корректные сроки и настройте тестовое согласие.'
-          : 'Разрешённого перехода через текущие настройки нет.'}
+          ? configuration.synthetic === false ? 'Сначала сохраните корректные сроки и настройте утверждённое согласие.' : 'Сначала сохраните корректные сроки и настройте тестовое согласие.'
+          : next === 'final' && isApplicationWindowOpen(configuration) ? 'Закройте приём заявок перед переходом к итогам.' : 'Разрешённого перехода через текущие настройки нет.'}
       </p>}
 
       {dirty && <p className="text-sm text-amber-800">
@@ -3061,10 +3080,10 @@ function Configuration({ overview, act, revision }) {
       <h2 className="text-xl font-bold">Согласие участников</h2>
       <p className="text-sm text-slate-600">
         {configuration.active_consent_revision_id
-          ? 'Тестовая редакция согласия настроена.'
+          ? configuration.synthetic === false ? 'Редакция согласия настроена.' : 'Тестовая редакция согласия настроена.'
           : 'Действующая редакция согласия ещё не настроена.'}
       </p>
-      {draft && <button type="button" className={BTN}
+      {draft && configuration.synthetic === true && <button type="button" className={BTN}
         disabled={dirty}
         onClick={() => {
           if (window.confirm('Установить новую тестовую редакцию согласия?')) {
@@ -3074,9 +3093,10 @@ function Configuration({ overview, act, revision }) {
       >
         Установить тестовое согласие
       </button>}
-      <p className="text-xs text-slate-500">
+      {configuration.synthetic === true && <p className="text-xs text-slate-500">
         Демонстрационное согласие не является юридически утверждённым документом.
-      </p>
+      </p>}
+      {configuration.synthetic === false && draft && <p className="text-xs text-slate-500">Приём заявок станет доступен после настройки утверждённых документов и готовности загрузки материалов.</p>}
     </section>
 
     <section className={BOX} data-competition-settings-criteria="true">
@@ -3087,7 +3107,7 @@ function Configuration({ overview, act, revision }) {
         <div>
           <h2 className="text-xl font-bold">Критерии оценивания</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Тестовая методика, полученная от сервера
+            Действующие критерии оценивания
           </p>
         </div>
       </div>
@@ -3097,7 +3117,7 @@ function Configuration({ overview, act, revision }) {
           <div key={criterion.code}
             className="flex items-center justify-between gap-3 p-4 text-sm"
           >
-            <span>{criterion.label}</span>
+            <span>{(criterion.label === 'ТЕСТ: ясность' ? 'Ясность' : criterion.label === 'ТЕСТ: методика' ? 'Методика' : criterion.label === 'ТЕСТ: представление' ? 'Представление' : criterion.label)}</span>
             <b>0–{criterion.max}</b>
           </div>
         )}
@@ -3166,7 +3186,7 @@ function CommitteeHeader({ user, publicSnapshot, settings = false }) {
 
       <p className="mt-3 text-xs text-slate-500">
         {hero.timezone && ('Часовой пояс: ' + hero.timezone + '. ')}
-        Демонстрационный режим конкурса.
+        {publicSnapshot?.synthetic !== false && 'Локальный стенд.'}
       </p>
     </div>
   );
@@ -3355,6 +3375,151 @@ function ExpertAppointments({ overview, act }) {
     </section>;
 }
 
+export function committeeResultsContract(data, expectedSynthetic = true) {
+  const keys = ['admitted', 'ready', 'unassigned', 'incomplete', 'invalid', 'pending_review', 'drafts'];
+  const count = v => Number.isInteger(v) && v >= 0;
+  if (typeof expectedSynthetic !== 'boolean' || !data || data.kind !== 'committee-progress' ||
+      data.method !== (expectedSynthetic ? 'local-demo-mean-v1' : 'competition-mean-v1') ||
+      data.synthetic !== expectedSynthetic || !['draft','registration','review','final','closed','archived'].includes(data.stage) ||
+      typeof data.published !== 'boolean' || typeof data.can_publish !== 'boolean' ||
+      !data.summary || !keys.every(k => count(data.summary[k])) || !Array.isArray(data.rows)) return false;
+  const s = data.summary;
+  if (s.admitted !== data.rows.length || s.ready + s.unassigned + s.incomplete + s.invalid !== s.admitted) return false;
+  const ids = new Set();
+  const states = { ready: 0, unassigned: 0, incomplete: 0, invalid: 0, published: 0 };
+  for (const r of data.rows) {
+    if (!r || typeof r.application_id !== 'string' || !r.application_id || ids.has(r.application_id) ||
+        typeof r.work_code !== 'string' || !/^work-[a-f0-9]{12}$/.test(r.work_code) ||
+        (r.full_name !== null && typeof r.full_name !== 'string') ||
+        (r.organization_name !== null && typeof r.organization_name !== 'string') ||
+        !count(r.assigned) || !count(r.finalized) || r.finalized > r.assigned ||
+        !Object.hasOwn(states, r.state) || (r.maximum !== null && !count(r.maximum))) return false;
+    ids.add(r.application_id);
+    states[r.state]++;
+    const scored = r.state === 'ready' || r.state === 'published';
+    if (data.published !== (r.state === 'published') ||
+        (scored ? (!Number.isInteger(r.rank) || r.rank < 1 || typeof r.score !== 'string' ||
+                    !/^[0-9]+[.][0-9]{2}$/.test(r.score)) : (r.rank !== null || r.score !== null || r.maximum !== null))) return false;
+    if (!expectedSynthetic && scored && (r.maximum !== 30 || Number(r.score) > 30)) return false;
+    if ((r.state === 'ready' || r.state === 'invalid') && (!r.assigned || r.finalized !== r.assigned)) return false;
+    if (r.state === 'unassigned' && r.assigned !== 0) return false;
+    if (r.state === 'incomplete' && (!r.assigned || r.finalized === r.assigned)) return false;
+  }
+  if (!data.published && !['ready','unassigned','incomplete','invalid'].every(k => states[k] === s[k])) return false;
+  return data.can_publish === (data.stage === 'final' && !data.published && s.ready > 0 &&
+    s.ready === s.admitted && s.pending_review === 0);
+}
+
+export function CommitteeResultsView({ data, stage, confirm, onConfirm, onCancel, onPublish }) {
+  const s = data.summary;
+  const stateText = {
+    ready: ['Оценено', 'bg-green-50 text-green-800'],
+    unassigned: ['Нет экспертов', 'bg-slate-100 text-slate-700'],
+    incomplete: ['Ожидает оценивания', 'bg-amber-50 text-amber-800'],
+    invalid: ['Проверьте заключения', 'bg-red-50 text-red-800'],
+    published: ['Опубликовано', 'bg-green-50 text-green-800']
+  };
+  const publishAllowed = data.can_publish && stage === data.stage && stage === 'final' && !data.published;
+  const statusNotice = data.published ? 'Результаты опубликованы. Показан сохранённый рейтинг.'
+    : stage !== data.stage ? 'Этап конкурса изменился. Обновите данные.'
+    : publishAllowed ? 'Все допущенные работы оценены. Результаты готовы к утверждению.'
+    : 'Для публикации завершите рассмотрение заявок и оценивание всех допущенных работ, затем переведите конкурс на этап утверждения результатов.';
+  return <div data-committee-results-view="true" className="space-y-4">
+    {data.synthetic === true && <p className="text-xs font-medium text-slate-500" data-local-results-scope>Локальный стенд</p>}
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {[
+        ['Допущено работ', s.admitted, 'text-slate-900'],
+        ['Оценено', s.ready, 'text-green-700'],
+        ['Ожидают оценивания', s.unassigned + s.incomplete + s.invalid, 'text-amber-700'],
+        ['Ожидают допуска', s.pending_review, 'text-blue-700']
+      ].map(([label, count, color]) => <div key={label} className="rounded-xl border border-slate-200 bg-white p-4">
+        <p className="text-sm text-slate-600">{label}</p>
+        <p className={'mt-2 text-2xl font-black tabular-nums ' + color}>{count}</p>
+      </div>)}
+    </div>
+    <div className={'rounded-xl p-4 text-sm ' + (data.published || publishAllowed ? 'bg-green-50 text-green-900' : 'bg-slate-50 text-slate-700')}>
+      <p className="font-semibold">{data.published ? 'Опубликованные результаты' : 'Предварительный рейтинг'}</p>
+      <p className="mt-1">{statusNotice}</p>
+      <p className="mt-1">Итоговый балл — среднее суммарных баллов завершённых заключений.</p>
+      {s.drafts > 0 && <p className="mt-1">Черновики заявок не участвуют в рейтинге: {s.drafts}.</p>}
+    </div>
+    {data.rows.length ? <div className="overflow-x-auto rounded-xl border border-slate-200">
+      <table className="w-full min-w-[690px] text-left text-sm">
+        <thead className="bg-slate-50 text-slate-600">
+          <tr>{['Место','Участник','Экспертиза','Баллы','Состояние'].map(label =>
+            <th key={label} scope="col" className="p-3 font-semibold">{label}</th>)}</tr>
+        </thead>
+        <tbody>
+          {data.rows.map(r => <tr key={r.application_id} className="border-t border-slate-200">
+            <td className="p-3 font-bold tabular-nums">{r.rank ?? '—'}</td>
+            <td className="p-3">
+              <p className="font-semibold text-slate-900">{r.full_name || r.work_code}</p>
+              {r.organization_name && <p className="mt-1 text-xs text-slate-500 break-words">{r.organization_name}</p>}
+              {r.full_name && <p className="mt-1 text-xs text-slate-500">{r.work_code}</p>}
+            </td>
+            <td className="p-3 tabular-nums">{r.finalized} / {r.assigned}</td>
+            <td className="p-3 whitespace-nowrap font-bold tabular-nums">{r.score === null ? '—' : <>
+              {r.score.replace('.', ',')}{r.maximum !== null && <span className="font-normal text-slate-500"> / {r.maximum}</span>}
+            </>}</td>
+            <td className="p-3"><span className={'inline-block rounded-full px-3 py-1 text-xs font-semibold ' + stateText[r.state][1]}>{stateText[r.state][0]}</span></td>
+          </tr>)}
+        </tbody>
+      </table>
+    </div> : <p className="rounded-xl border border-slate-200 p-4 text-sm text-slate-500">Допущенных конкурсных работ пока нет.</p>}
+    {!data.published && <button type="button" className={PRIMARY_BTN}
+      disabled={!publishAllowed || confirm} onClick={onConfirm}>
+      Утвердить и опубликовать результаты
+    </button>}
+    {confirm && publishAllowed && <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+      <p className="font-semibold text-amber-900">{data.synthetic === true ? 'Подтвердите публикацию рейтинга на локальном стенде.' : 'Подтвердите публикацию результатов конкурса.'}</p>
+      <p className="text-sm text-amber-900">Сервер повторно проверит готовность результатов.</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={PRIMARY_BTN} onClick={onPublish}>Подтвердить публикацию</button>
+        <button type="button" className={BTN} onClick={onCancel}>Отмена</button>
+      </div>
+    </div>}
+  </div>;
+}
+
+function CommitteeResults({ overview, act, revision, userId }) {
+  const stage = overview.configuration?.status;
+  const synthetic = overview.configuration?.synthetic;
+  const key = JSON.stringify([userId, revision, stage, synthetic]);
+  const [snapshot, setSnapshot] = useState(null);
+  const [error, setError] = useState(null);
+  const [confirm, setConfirm] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    setConfirm(false);
+    api.preview(true).then(data => {
+      if (!alive) return;
+      if (typeof synthetic !== 'boolean' || !committeeResultsContract(data, synthetic)) throw new Error('Committee results contract mismatch');
+      setSnapshot({ key, data });
+      setError(null);
+    }).catch(e => {
+      if (alive) { setSnapshot(null); setError({ key, message: workspaceError(e) }); }
+    });
+    return () => { alive = false; };
+  }, [key]);
+  const data = snapshot?.key === key ? snapshot.data : null;
+  const currentError = error?.key === key ? error.message : '';
+  return <section id="committee-results" data-committee-results="true" className={BOX + ' scroll-mt-28'}>
+    <div className="flex items-start gap-3">
+      <div className="rounded-xl bg-blue-50 p-3 text-blue-600"><Trophy size={25}/></div>
+      <div><h2 className="text-xl font-bold">Результаты конкурса</h2>
+        <p className="mt-1 text-sm text-slate-500">Сводный рейтинг и готовность к публикации</p></div>
+    </div>
+    {currentError ? <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-900">{currentError}</p>
+      : !data ? <p role="status" className="text-sm text-slate-500">Загрузка результатов…</p>
+      : <CommitteeResultsView data={data} stage={stage} confirm={confirm}
+          onConfirm={() => setConfirm(true)} onCancel={() => setConfirm(false)}
+          onPublish={() => {
+            if (!confirm || !data.can_publish || data.stage !== stage || stage !== 'final' || data.published) return;
+            act(async () => { await api.publish(); setConfirm(false); }, data.synthetic === true ? 'Результаты опубликованы на локальном стенде' : 'Результаты опубликованы');
+          }}/>}
+  </section>;
+}
+
 function Organizer({ overview, act, revision, userId , committeePane = 'participants' }) {
   const [registrationDetailOpen, setRegistrationDetailOpen] = useState(false);
 
@@ -3374,11 +3539,9 @@ function Organizer({ overview, act, revision, userId , committeePane = 'particip
   const [history, setHistory] = useState(null);
   const [decision, setDecision] = useState(null);
 
-  const [preview, setPreview] = useState(null);
-  const [confirmPublish, setConfirmPublish] = useState(false);
 
   const allowed = overview.can_manage === true;
-  const reviewStage = overview.configuration?.status === 'review';
+  const reviewStage = ['registration', 'review'].includes(overview.configuration?.status);
 
   const appKey = JSON.stringify([q, status, revision]);
 
@@ -3413,6 +3576,10 @@ function Organizer({ overview, act, revision, userId , committeePane = 'particip
 
     api.applications(q, status).then(rows => {
       if (!alive) return;
+      if (!Array.isArray(rows) || rows.some(a => !Array.isArray(a.assigned_experts) ||
+        a.assigned_experts.some(j => !j || typeof j.expert_user_id !== 'string' || typeof j.full_name !== 'string' || typeof j.finalized !== 'boolean'))) {
+        throw new Error('Assignment list contract mismatch');
+      }
       setAppSnapshot({ key: appKey, rows });
       setAppError(null);
     }).catch(e => {
@@ -3436,7 +3603,8 @@ function Organizer({ overview, act, revision, userId , committeePane = 'particip
     committeePane === 'participants'
       ? m.role_code === 'competition_participant' &&
         m.has_registration_form === false
-      : m.role_code !== 'competition_participant'
+      : m.role_code !== 'competition_participant' &&
+        !(m.role_code === 'competition_expert' && m.has_registration_form === true && m.state !== 'approved')
   );
 
   const applications = appSnapshot?.key === appKey
@@ -3570,7 +3738,6 @@ function Organizer({ overview, act, revision, userId , committeePane = 'particip
     />;
   }
 
-  const finalStage = overview.configuration?.status === 'final';
 
   const membershipSection = <section
       id="committee-members"
@@ -3902,9 +4069,12 @@ function Organizer({ overview, act, revision, userId , committeePane = 'particip
       }
 
       {applications !== null &&
-        <p className="text-sm text-slate-500">
-          Найдено заявок: {applications.length}
-        </p>
+        <div className="space-y-2">
+          <p className="text-sm text-slate-500">Найдено заявок: {applications.length}{applications.length===200?' (первые 200)':''}</p>
+          <div className="flex flex-wrap gap-2 text-xs" aria-label="Статусы найденных заявок">
+            {[['Ожидают решения',['submitted','under_review']],['Допущены',['admitted']],['Отклонены',['rejected']],['Черновики',['draft']]].map(([label,statuses])=><span key={label} className="rounded-lg bg-slate-50 px-3 py-2">{label}: <b>{applications.filter(a=>statuses.includes(a.status)).length}</b></span>)}
+          </div>
+        </div>
       }
 
       {applications?.length === 0 &&
@@ -3929,8 +4099,8 @@ function Organizer({ overview, act, revision, userId , committeePane = 'particip
         <div>
           <p className="font-semibold">Рассмотрение заявок недоступно</p>
           <p className="mt-1">
-            Решения о допуске работ и назначение экспертов доступны только
-            на этапе рассмотрения и оценивания.
+            Решения о допуске работ и назначение экспертов доступны
+            на этапах приёма заявок и рассмотрения и оценивания.
             Анкеты и материалы можно просматривать.
           </p>
         </div>
@@ -3949,6 +4119,7 @@ function Organizer({ overview, act, revision, userId , committeePane = 'particip
               <p className="mt-1 break-words text-sm text-slate-600">
                 {a.organization_name} · {a.position}
               </p>
+              {displayMaterialDate(a.submitted_at,overview.configuration?.timezone)&&<p className="mt-1 text-xs text-slate-500">Подана: {displayMaterialDate(a.submitted_at,overview.configuration?.timezone)}</p>}
             </div>
 
             <CommitteeStatus state={a.status}/>
@@ -3990,18 +4161,13 @@ function Organizer({ overview, act, revision, userId , committeePane = 'particip
 
           {a.status === 'admitted' &&
             <div className="rounded-xl bg-blue-50 p-4">
-              <h4 className="font-semibold text-slate-800">
-                Назначение эксперта
-              </h4>
+              <CommitteeExpertAssessments assignments={a.assigned_experts}/>
 
-              {approvedExperts.length === 0 &&
-                <p className="mt-2 text-sm text-slate-600">
-                  {members === null
-                    ? 'Список экспертов недоступен.'
-                    : 'Пока нет подтверждённых экспертов.'}
-                </p>
-              }
-
+              {members === null || availableExpertsForApplication(a, approvedExperts).length === 0
+                ? <p className="mt-3 text-sm text-slate-600">
+                    {members === null ? 'Список экспертов недоступен.' : 'Нет других доступных экспертов для назначения.'}
+                  </p>
+                : <div className="mt-3">
               <select
                 aria-label="Эксперт для заявки"
                 disabled={!reviewStage || members === null}
@@ -4014,7 +4180,7 @@ function Organizer({ overview, act, revision, userId , committeePane = 'particip
               >
                 <option value="">Выберите эксперта</option>
 
-                {approvedExperts.map(m =>
+                {availableExpertsForApplication(a, approvedExperts).map(m =>
                   <option key={m.id} value={m.user_id}>
                     {m.full_name}
                   </option>
@@ -4030,41 +4196,22 @@ function Organizer({ overview, act, revision, userId , committeePane = 'particip
                 }
                 onClick={() => {
                   if (!canAssignApplication(overview, a, experts[a.id], approvedExperts)) return;
-                  act(
-                    () => api.assign(a.id, experts[a.id]),
-                    'Эксперт назначен'
-                  );
+                  const expertId = experts[a.id];
+                  act(async () => {
+                    await api.assign(a.id, expertId);
+                    setExperts(v => ({...v, [a.id]: ''}));
+                  }, 'Эксперт назначен');
                 }}
               >
-                Назначить эксперта
+                {a.assigned_experts.length ? 'Назначить дополнительного эксперта' : 'Назначить эксперта'}
               </button>
+              </div>}
             </div>
           }
 
-          {detail?.id === a.id &&
+          {detail?.id === a.id && detail.data.application?.version===a.version &&
             <div className="space-y-3 rounded-xl bg-slate-50 p-4">
-              <h4 className="font-bold">Анкета участника</h4>
-
-              <dl className="grid gap-3 sm:grid-cols-2 text-sm">
-                <div>
-                  <dt className="text-slate-500">Должность</dt>
-                  <dd className="font-medium">{detail.data.application.position}</dd>
-                </div>
-
-                <div>
-                  <dt className="text-slate-500">Организация</dt>
-                  <dd className="font-medium">{detail.data.application.organization_name}</dd>
-                </div>
-
-                <div>
-                  <dt className="text-slate-500">Муниципалитет</dt>
-                  <dd className="font-medium">{detail.data.application.municipality}</dd>
-                </div>
-              </dl>
-
-              <h4 className="font-semibold">Конкурсные материалы</h4>
-
-              <Files materials={detail.data.materials} act={act}/>
+              <CommitteeApplicationDetail key={a.id} data={detail.data} act={act} zone={overview.configuration?.timezone}/>
 
               <button type="button" className={BTN}
                 onClick={() => setDetail(null)}
@@ -4077,202 +4224,530 @@ function Organizer({ overview, act, revision, userId , committeePane = 'particip
       )}
     </section>
     </>}
-    {committeePane === 'results' && <>
-<section
-      id="committee-results"
-      data-committee-results="true"
-      className={`${BOX} scroll-mt-28`}
-    >
-      <div className="flex items-start gap-3">
-        <div className="rounded-xl bg-blue-50 p-3 text-blue-600">
-          <Trophy size={25}/>
-        </div>
-
-        <div>
-          <h2 className="text-xl font-bold">
-            Результаты конкурса
-          </h2>
-
-          <p className="mt-1 text-sm text-slate-500">
-            Расчёт рейтинга и публикация тестовых результатов
-          </p>
-        </div>
-      </div>
-
-      {!finalStage &&
-        <p className="rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-600">
-          Публикация пока недоступна.
-          Сначала завершите оценивание всех допущенных работ,
-          затем переведите конкурс на этап утверждения результатов.
-        </p>
-      }
-
-      <button
-        type="button"
-        className={BTN}
-        onClick={() => act(async () => {
-          setPreview(null);
-          setConfirmPublish(false);
-          setPreview(await api.preview());
-        }, 'Рейтинг рассчитан', false)}
-      >
-        Рассчитать тестовый рейтинг
-      </button>
-
-      {preview &&
-        <div className="overflow-x-auto rounded-xl border border-slate-200">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50">
-              <tr>
-                <th scope="col" className="p-3">Место</th>
-                <th scope="col" className="p-3">Код работы</th>
-                <th scope="col" className="p-3">Балл</th>
-              </tr>
-            </thead>
-
-            <tbody>
-              {(preview.rows ?? []).map(r =>
-                <tr key={r.work_code} className="border-t border-slate-200">
-                  <td className="p-3 font-bold">{r.rank}</td>
-                  <td className="p-3">{r.work_code}</td>
-                  <td className="p-3">{r.score}</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-
-          {preview.rows?.length === 0 &&
-            <p className="p-4 text-sm text-slate-500">
-              Нет строк рейтинга.
-            </p>
-          }
-        </div>
-      }
-
-      <button
-        type="button"
-        className={PRIMARY_BTN}
-        disabled={!finalStage || !preview || confirmPublish}
-        onClick={() => setConfirmPublish(true)}
-      >
-        Утвердить и опубликовать тестовые результаты
-      </button>
-
-      {confirmPublish && finalStage &&
-        <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
-          <p className="font-semibold text-amber-900">
-            Подтвердите публикацию тестового рейтинга.
-          </p>
-
-          <p className="text-sm text-amber-900">
-            Сервер повторно проверит готовность результатов.
-            Это не официальные итоги конкурса.
-          </p>
-
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className={PRIMARY_BTN}
-              onClick={() => act(async () => {
-                await api.publish();
-                setConfirmPublish(false);
-              }, 'Тестовые результаты опубликованы')}
-            >
-              Подтвердить публикацию
-            </button>
-
-            <button type="button" className={BTN}
-              onClick={() => setConfirmPublish(false)}
-            >
-              Отмена
-            </button>
-          </div>
-        </div>
-      }
-    </section>
-    </>}
+    {committeePane === 'results' &&
+      <CommitteeResults overview={overview} act={act} revision={revision} userId={userId}/>}
 </>;
 }
 
-function ExpertHeader({ user, publicSnapshot }) {
-  const hero = competitionHero(publicSnapshot, Date.now());
-  const status = publicSnapshot?.configuration?.status;
+function expertReviewAvailable(status) {
+  return ['registration', 'review'].includes(status);
+}
 
-  return <div
-    data-expert-header="true"
-    className="rounded-2xl bg-gradient-to-br from-blue-50 to-sky-100 p-5 sm:p-8"
-  >
-    <div className="flex items-start justify-between gap-5">
+// Same code as Workspace.calculate_results(): no new numbering or database column.
+export async function expertWorkCode(applicationId) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(applicationId));
+  return 'work-' + Array.from(new Uint8Array(digest), b =>
+    b.toString(16).padStart(2, '0')
+  ).join('').slice(0, 12);
+}
+
+// The name is provided only by the expert's scoped assignment list.
+function expertParticipantName(assignment) {
+  return typeof assignment?.participant_full_name === 'string'
+    ? assignment.participant_full_name.trim() : '';
+}
+
+function expertSearchText(value) {
+  return value.trim().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ');
+}
+
+function expertMatchesSearch(assignment, search) {
+  const query = expertSearchText(search);
+  return !query || expertSearchText(assignment.work_code).includes(query) ||
+    expertSearchText(expertParticipantName(assignment)).includes(query);
+}
+
+export function ExpertWorkIdentity({ assignment, heading = 'h3', headingClass = '' }) {
+  const Heading = heading;
+  const name = expertParticipantName(assignment);
+  return <div className="min-w-0" data-expert-work-identity="true">
+    <Heading className={'break-words text-slate-900 ' + headingClass}>{name || ('Работа ' + assignment.work_code)}</Heading>
+    {name && <p className="mt-1 break-all text-xs text-slate-500">Код работы: {assignment.work_code}</p>}
+  </div>;
+}
+
+function expertAssignmentState(assignment) {
+  if (assignment.finalized === true) return 'completed';
+  if (Object.keys(assignment.scores ?? {}).length > 0 ||
+      Boolean(assignment.comment?.trim()) || assignment.version > 1) return 'in_progress';
+  return 'pending';
+}
+
+function expertSavedScore(assignment) {
+  const criteria = assignment.criteria ?? [];
+  const saved = criteria.filter(c => {
+    const value = assignment.scores?.[c.code];
+    return Number.isInteger(value) && Number.isInteger(c.max) &&
+      value >= 0 && value <= c.max;
+  });
+  const maximum = criteria.reduce((sum, c) => sum + c.max, 0);
+  return {
+    filled: saved.length,
+    count: criteria.length,
+    total: saved.reduce((sum, c) => sum + assignment.scores[c.code], 0),
+    maximum,
+  };
+}
+
+const EXPERT_STATES = {
+  pending: { label: 'Ожидает оценки', color: 'bg-amber-50 text-amber-800 ring-amber-200' },
+  in_progress: { label: 'В процессе', color: 'bg-blue-50 text-blue-800 ring-blue-200' },
+  completed: { label: 'Оценено', color: 'bg-green-50 text-green-800 ring-green-200' },
+};
+
+export function ExpertHeader({ user, overview }) {
+  const status = overview?.configuration?.status;
+  const available = overview?.can_assess === true && expertReviewAvailable(status);
+
+  return <div data-expert-header="true" className="flex flex-wrap items-center justify-between gap-4">
+    <div className="flex min-w-0 items-center gap-3">
+      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+        <ShieldCheck size={24}/>
+      </div>
       <div className="min-w-0">
-        <p className="mb-3 text-xs font-extrabold tracking-wider text-blue-700">
-          УЧИТЕЛЬ ДИСТАНЦИОННОГО ОБРАЗОВАНИЯ
-        </p>
-
-        <h1 className="text-2xl font-black tracking-tight text-slate-900 sm:text-4xl">
-          Кабинет эксперта
-        </h1>
-
-        <p className="mt-3 text-sm text-slate-600 sm:text-base">
-          Рассмотрение и оценивание конкурсных работ
-        </p>
-
-        {user?.full_name && <p className="mt-2 text-sm font-medium text-slate-700">
-          {user.full_name}
-        </p>}
-
-        <div className="mt-5 flex flex-wrap items-center gap-3">
-          <span className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-xs font-bold ${
-            hero.open || status === 'review'
-              ? 'bg-green-100 text-green-800'
-              : 'bg-slate-200 text-slate-700'
-          }`}>
-            <span className="h-2 w-2 rounded-full bg-current"/>
-            {status === 'registration' ? hero.status : STAGES[status] ?? hero.status}
-          </span>
-
-          {hero.period &&
-            <span className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700">
-              <CalendarDays size={18} className="text-blue-600"/>
-              {hero.period}
-            </span>
-          }
-        </div>
-
-        <p className="mt-3 text-xs text-slate-500">
-          {hero.timezone && `Часовой пояс: ${hero.timezone}. `}
-          Демонстрационный режим конкурса.
-        </p>
+        <h1 className="text-xl font-black text-slate-900 sm:text-2xl">Кабинет эксперта</h1>
+        {user?.full_name && <p className="mt-1 break-words text-sm text-slate-500">{user.full_name}</p>}
+        {overview?.configuration?.synthetic === true && <p className="mt-1 text-xs text-slate-500">Локальный стенд</p>}
       </div>
-
-      <div className="hidden shrink-0 rounded-2xl bg-white p-5 text-blue-600 shadow-sm sm:block">
-        <ShieldCheck size={36}/>
-      </div>
+    </div>
+    <div className="flex flex-wrap items-center gap-2">
+      <span className={available
+        ? 'rounded-full bg-green-100 px-3 py-1 text-xs font-semibold text-green-800'
+        : 'rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700'}>
+        {available ? 'Оценивание доступно' :
+          ['final', 'closed', 'archived'].includes(status) ? 'Только просмотр' : 'Оценивание недоступно'}
+      </span>
     </div>
   </div>;
 }
 
+export function ExpertAssignments({
+  assignments, loadError, filter, setFilter, search, setSearch,
+  review, onRefresh, onOpen, selected,
+}) {
+  const rows = assignments ?? [];
+  const loaded = assignments !== null && !loadError;
+  const counts = { all: rows.length, pending: 0, in_progress: 0, completed: 0 };
+  rows.forEach(row => counts[expertAssignmentState(row)]++);
+  const order = { pending: 0, in_progress: 1, completed: 2 };
+  const visible = rows.filter(row =>
+    (filter === 'all' || expertAssignmentState(row) === filter) &&
+    expertMatchesSearch(row, search)
+  ).sort((a, b) => order[expertAssignmentState(a)] - order[expertAssignmentState(b)] ||
+    a.work_code.localeCompare(b.work_code));
 
-function Expert({ overview, act, revision }) {
+  const metrics = [
+    ['all', 'Всего работ', 'text-slate-900', 'bg-slate-400'],
+    ['pending', 'Ожидают оценки', 'text-amber-700', 'bg-amber-500'],
+    ['in_progress', 'В процессе', 'text-blue-700', 'bg-blue-500'],
+    ['completed', 'Оценено', 'text-green-700', 'bg-green-500'],
+  ];
+
+  return <>
+    <section data-expert-dashboard="true" aria-label="Сводка оценивания" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {metrics.map(([key, label, color, dot]) =>
+        <div key={key} data-expert-metric={key} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+          <div className="flex items-center gap-2">
+            <span aria-hidden="true" className={'h-2 w-2 shrink-0 rounded-full ' + dot}/>
+            <p className="text-sm font-medium text-slate-600">{label}</p>
+          </div>
+          <p className={'mt-2 text-3xl font-black tabular-nums ' + color}>{loaded ? counts[key] : '—'}</p>
+        </div>
+      )}
+    </section>
+
+    <section data-expert-assignments="true" className={BOX}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-xl font-bold text-slate-900">Назначенные конкурсные работы</h2>
+          <p className="mt-1 text-sm text-slate-500">Работы, назначенные вам оргкомитетом.</p>
+        </div>
+        <button type="button" className={BTN + ' inline-flex items-center gap-2'} onClick={onRefresh}>
+          <RefreshCw size={16}/> Обновить
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Фильтр по состоянию оценивания">
+          {metrics.map(([key, label]) => <button key={key} type="button"
+            className={filter === key ? PRIMARY_BTN : BTN}
+            aria-pressed={filter === key}
+            onClick={() => setFilter(key)}>
+            {key === 'all' ? 'Все' : label} ({loaded ? counts[key] : '—'})
+          </button>)}
+        </div>
+        <label className="flex w-full min-w-0 items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm sm:w-64">
+          <span className="sr-only">Поиск по ФИО участника или коду работы</span>
+          <input type="search" className="min-w-0 w-full bg-transparent text-slate-900 outline-none"
+            placeholder="ФИО или код работы" value={search} onChange={e => setSearch(e.target.value)}/>
+        </label>
+      </div>
+
+      {!review && <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
+        Оценивание сейчас недоступно. Назначенные работы и сохранённые оценки можно просматривать.
+      </p>}
+
+      {loadError && <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-800">{loadError}</p>}
+      {assignments === null && !loadError && <p role="status">Загрузка назначенных работ…</p>}
+
+      {loaded && rows.length === 0 &&
+        <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-5 py-9 text-center">
+          <ClipboardList size={32} className="mx-auto mb-3 text-slate-400"/>
+          <h3 className="font-bold text-slate-900">Работы пока не назначены</h3>
+          <p className="mt-2 text-sm text-slate-500">После назначения оргкомитетом они появятся здесь.</p>
+        </div>}
+
+      {loaded && rows.length > 0 && visible.length === 0 &&
+        <div className="py-5 text-center">
+          <p className="text-sm text-slate-600">Нет работ, соответствующих выбранным условиям.</p>
+          <button type="button" className="mt-2 text-sm font-bold text-blue-700 hover:underline"
+            onClick={() => { setFilter('all'); setSearch(''); }}>Сбросить фильтры</button>
+        </div>}
+
+      {loaded && visible.length > 0 && <div className="space-y-2">
+        <div aria-hidden="true" className="hidden gap-4 px-4 pb-1 text-xs font-semibold text-slate-500 lg:grid lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_210px]">
+          <span>Конкурсная работа</span><span>Состояние</span><span>Сохранённые баллы</span><span className="text-right">Действие</span>
+        </div>
+        {visible.map(j => {
+          const state = expertAssignmentState(j);
+          const badge = EXPERT_STATES[state];
+          const summary = expertSavedScore(j);
+          const action = state === 'completed' ? 'Посмотреть заключение' :
+            !review ? 'Открыть работу' : state === 'in_progress' ? 'Продолжить оценивание' : 'Начать оценивание';
+          return <article key={j.id} data-expert-state={state}
+            className={'grid min-w-0 items-center gap-3 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_210px] lg:gap-4 ' +
+              (selected === j.id ? 'border-blue-300 bg-blue-50/40' : 'border-slate-200 bg-white')}>
+            <ExpertWorkIdentity assignment={j} headingClass="font-bold"/>
+            <div>
+              <span className={'inline-flex rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset ' + badge.color}>{badge.label}</span>
+            </div>
+            <div className="min-w-0">
+              <p className="font-bold tabular-nums text-slate-900">{summary.filled ? summary.total + ' / ' + summary.maximum : '—'}</p>
+              {state === 'in_progress' && summary.count > 0 &&
+                <p className="mt-1 text-xs text-slate-500">{summary.filled} из {summary.count} критериев</p>}
+            </div>
+            <div className="sm:text-right">
+              <button type="button" className={(state === 'completed' || !review ? BTN : PRIMARY_BTN) + ' w-full sm:w-auto'}
+                onClick={() => onOpen(j)}>{action}</button>
+            </div>
+          </article>;
+        })}
+      </div>}
+    </section>
+  </>;
+}
+
+const EXPERT_MATERIAL_GROUPS = [
+  ['video_profile','Медиавизитка',[['video_profile','Видеозапись']]],
+  ['open_lesson','Открытый урок',[['lesson_plan','Сценарий открытого урока'],['presentation','Презентация']]],
+  ['interactive_instruction','Интерактивный элемент',[['interactive_instruction','Инструкция']]],
+  ['poster','Информационный плакат',[['poster','Информационный плакат']]],
+  ['demonstration','Тестовый материал',[['demonstration','Тестовый материал']]],
+];
+
+// A presentation of the existing expert-visible sealed slots only. These
+// indicators are not an application readiness or scoring gate.
+export function expertMaterialGroups(detail) {
+  if (detail?.sealed !== true) return [];
+  const materials = Array.isArray(detail.materials) ? detail.materials : [];
+  return EXPERT_MATERIAL_GROUPS.flatMap(([key,title,slots]) => {
+    const files = slots.flatMap(([slot,label]) =>
+      materials.filter(item => item?.slot === slot).map(item => ({item,label})));
+    const exerciseHref = safeMaterialLink(detail.links?.exercise_url);
+    const links = key === 'video_profile' ? submittedVideoLinks(detail.links) :
+      key === 'interactive_instruction' && exerciseHref ?
+        [{key:'exercise_url',label:'Открыть интерактивный элемент',href:exerciseHref}] : [];
+    if (key === 'demonstration' && !files.length) return [];
+    const availability = [files.length ? 'Файлов: '+files.length : '', links.length ?
+      (links.length === 1 ? 'Ссылка сохранена' : 'Ссылок: '+links.length) : ''].filter(Boolean).join(' · ');
+    return [{key,title,files,links,availability:availability || 'Материал не представлен'}];
+  });
+}
+
+function ExpertMaterials({ detail, act, zone }) {
+  const [opened, setOpened] = useState(null);
+  const [preview, setPreview] = useState(null);
+  const previewKey = opened ? opened.version + ':' + opened.page : null;
+  useEffect(() => {
+    if (!opened) return;
+    let alive = true;
+    let objectUrl;
+    const controller = new AbortController();
+    const key = opened.version + ':' + opened.page;
+    setPreview({key, loading:true});
+    packagePreview(opened.version, opened.page, controller.signal).then(url => {
+      objectUrl = url;
+      if (alive) setPreview({key, url});
+      else URL.revokeObjectURL(url);
+    }).catch(error => {
+      if (alive && !controller.signal.aborted) setPreview({key,error:workspaceError(error)});
+    });
+    return () => {
+      alive = false;
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [opened]);
+
+  const materials = detail.materials ?? [];
+  const selected = opened && materials.find(item => item.version_id === opened.version);
+  function openPreview(item, page=1) {
+    setOpened({version:item.version_id,page});
+  }
+  if (!detail.sealed) return <p role="alert" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
+    Зафиксированный комплект конкурсной работы не найден. Обратитесь в оргкомитет.
+  </p>;
+
+  return <section className={BOX} data-expert-materials="true">
+    <h3 className="text-lg font-bold text-slate-900">Конкурсные материалы</h3>
+    <div className="space-y-3">
+      {expertMaterialGroups(detail).map(({key,title,files,links,availability}) =>
+        <details key={key} className="group rounded-xl border border-slate-200 bg-white" data-expert-material-group={key}>
+          <summary className="flex cursor-pointer list-none items-center gap-3 p-3 focus-visible:rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 [&::-webkit-details-marker]:hidden">
+            <FolderOpen size={20} className="shrink-0 text-blue-600" aria-hidden="true"/>
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold text-slate-900">{title}</span>
+              <span className="block text-xs text-slate-500">{availability}</span>
+            </span>
+            <ChevronDown size={18} className="shrink-0 text-slate-400 transition-transform group-open:rotate-180" aria-hidden="true"/>
+          </summary>
+          <div className="min-w-0 space-y-3 border-t border-slate-100 p-3">
+            {links.map(({key:linkKey,label,href}) => <a key={linkKey} href={href} target="_blank" rel="noopener noreferrer"
+              className="block text-sm font-semibold text-blue-700 underline break-words">{label} ↗</a>)}
+            {!files.length && !links.length && <p className="text-sm text-slate-500">Материал не представлен.</p>}
+            {files.map(({item,label}) => <div key={item.version_id} className="min-w-0 space-y-2 border-t border-slate-100 pt-2 first:border-t-0 first:pt-0" data-expert-material-slot={item.slot}>
+              <p className="text-sm font-semibold">{label}</p>
+              <p className="text-sm text-slate-700 [overflow-wrap:anywhere]">{item.original_filename}</p>
+              <p className="text-xs text-slate-500 [overflow-wrap:anywhere]">{[Number.isInteger(item.version_number)?'Версия '+item.version_number:null,displayMaterialSize(item.size_bytes),displayMaterialDate(item.created_at,zone)].filter(Boolean).join(' · ')}</p>
+              <div className="flex flex-wrap gap-2">
+                {Number.isInteger(item.page_count) && item.page_count>0 &&
+                  <button type="button" className={BTN} onClick={()=>openPreview(item)}>Просмотреть</button>}
+                <button type="button" className={BTN} onClick={()=>act(
+                  ()=>item.legacy ? api.downloadMaterial(item.version_id) : nativePackageDownload(item.version_id),
+                  '',false)}>Скачать оригинал</button>
+              </div>
+              {selected && selected.version_id===item.version_id && <div className="rounded-xl border border-blue-200 bg-slate-50 p-3" data-expert-preview="true">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="min-w-0 font-bold text-slate-900 [overflow-wrap:anywhere]">{selected.original_filename}</h4>
+                  <button type="button" className={BTN} onClick={()=>setOpened(null)}>Закрыть просмотр</button>
+                </div>
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                  <button type="button" className={BTN} disabled={opened.page<=1} aria-label="Предыдущая страница"
+                    onClick={()=>openPreview(selected,opened.page-1)}>←</button>
+                  <span className="text-sm font-semibold">Страница {opened.page} из {selected.page_count}</span>
+                  <button type="button" className={BTN} disabled={opened.page>=selected.page_count} aria-label="Следующая страница"
+                    onClick={()=>openPreview(selected,opened.page+1)}>→</button>
+                </div>
+                {(!preview || preview.key!==previewKey || preview.loading) && <p role="status" className="mt-3 text-center text-sm">Загрузка страницы…</p>}
+                {preview?.key===previewKey && preview.error && <p role="alert" className="mt-3 text-sm text-red-700">{preview.error}</p>}
+                {preview?.key===previewKey && preview.url &&
+                  <img src={preview.url} alt={'Страница '+opened.page} className="mt-3 max-h-[75vh] w-full object-contain"/>}
+              </div>}
+            </div>)}
+          </div>
+        </details>)}
+    </div>
+  </section>;
+}
+
+export function expertDraftSummary(criteria, rawScores) {
+  const values = [];
+  let maximum = 0;
+  let draftValid = Array.isArray(criteria) && criteria.length > 0;
+  const seen = new Set();
+  for (const c of criteria) {
+    if (typeof c.code !== 'string' || seen.has(c.code) ||
+        !Number.isInteger(c.max) || c.max < 0 || c.max > 10) {
+      draftValid = false;
+      continue;
+    }
+    seen.add(c.code);
+    maximum += c.max;
+    const raw = Object.hasOwn(rawScores, c.code) ? rawScores[c.code] : undefined;
+    if (raw === '' || raw === undefined || raw === null) continue;
+    if ((typeof raw !== 'number' && !(typeof raw === 'string' && /^\d+$/.test(raw))) ||
+        !Number.isInteger(Number(raw)) || Number(raw) < 0 || Number(raw) > c.max) {
+      draftValid = false;
+      continue;
+    }
+    values.push([c.code, Number(raw)]);
+  }
+  if (Object.keys(rawScores).some(code => !seen.has(code))) draftValid = false;
+  return {
+    scores: Object.fromEntries(values),
+    filled: values.length,
+    count: criteria.length,
+    total: values.reduce((sum, [, value]) => sum + value, 0),
+    maximum,
+    draftValid,
+    complete: draftValid && values.length === criteria.length,
+  };
+}
+
+// Compare actual values to the acknowledged assignment, not just edit events.
+// Zero is a saved score; an empty selection removes a score from the draft.
+export function expertDraftChanged(assignment, summary, comment) {
+  if (!assignment) return false;
+  const saved = assignment.scores ?? {};
+  return !summary.draftValid || comment !== (assignment.comment ?? '') ||
+    Object.keys(saved).length !== Object.keys(summary.scores).length ||
+    Object.entries(summary.scores).some(([code,value]) => saved[code] !== value);
+}
+
+export function expertAssessmentPayload(active, summary, comment, flags) {
+  if (!flags.editable || flags.busy || !active || active.finalized !== false ||
+      !Number.isInteger(active.version) || active.version<1 || !summary.draftValid ||
+      typeof comment !== 'string' || comment.length>2048) return null;
+  if (flags.finalized ? (!flags.confirmFinal || !summary.complete) : !flags.dirty) return null;
+  return {expected_version:active.version,scores:summary.scores,comment,finalized:flags.finalized};
+}
+
+export async function requestExpertAssessment(client, id, payload) {
+  const result = await client.score(id, payload);
+  if (result?.id !== id || result.version !== payload.expected_version + 1 ||
+      result.finalized !== payload.finalized || !result.scores ||
+      Object.keys(result.scores).length !== Object.keys(payload.scores).length ||
+      Object.entries(payload.scores).some(([code, value]) => result.scores[code] !== value)) {
+    throw new Error('Expert assessment response mismatch');
+  }
+  return result;
+}
+
+// Keep downloads/new-tab links usable while protecting the shell's same-tab
+// navigation and logout buttons when there are unsaved changes.
+function expertShellNavigationButton(target) {
+  const button = target?.closest?.('button');
+  return Boolean(button && !button.disabled && button.closest('header,footer') &&
+    !button.closest('[data-expert-assessment]') &&
+    button.getAttribute('aria-haspopup') !== 'menu' &&
+    (!button.closest('[data-testid="authenticated-user-menu-root"]') ||
+      button.getAttribute('role') === 'menuitem'));
+}
+
+export function ExpertScoreSheet({ criteria, scores, comment, editable, finalized, dirty,
+  saved, hasSavedDraft=false, busy=false, saveError='', confirmFinal, onScore, onComment, onSaveDraft, onAskFinal, onCancelFinal, onConfirmFinal }) {
+  const summary = expertDraftSummary(criteria, scores);
+  // Sticky only on wide screens, and vertically scrollable for long lists of criteria.
+  return <section className={BOX + ' min-w-0 xl:sticky xl:top-24 xl:max-h-[calc(100dvh-7rem)] xl:overflow-y-auto xl:overscroll-contain'} data-expert-score-sheet="true">
+    <h3 className="text-lg font-bold">Оценочный лист</h3>
+    <div className="space-y-2" aria-live="polite">
+      <div className="flex items-center justify-between gap-2 text-sm text-slate-600">
+        <span>Заполнено критериев</span>
+        <span className="font-semibold">{summary.filled} из {summary.count}</span>
+      </div>
+      <div className="h-2 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label="Заполнено критериев" aria-valuemin={0} aria-valuemax={summary.count||1} aria-valuenow={summary.filled}>
+        <div className="h-full rounded-full bg-blue-600" style={{width: (summary.count ? 100 * summary.filled / summary.count : 0) + '%'}}/>
+      </div>
+    </div>
+
+    <div className="divide-y divide-slate-200 rounded-xl border border-slate-200">
+      {criteria.map(c => {
+        const validMax = Number.isInteger(c.max) && c.max >= 0 && c.max <= 10;
+        return <label key={c.code} className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-semibold text-slate-800">{(c.label === 'ТЕСТ: ясность' ? 'Ясность' : c.label === 'ТЕСТ: методика' ? 'Методика' : c.label === 'ТЕСТ: представление' ? 'Представление' : c.label)}</span>
+            <span className="mt-1 block text-xs text-slate-500">Максимум: {c.max}</span>
+          </span>
+          <select className="w-28 shrink-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold disabled:bg-slate-50"
+            aria-label={(c.label === 'ТЕСТ: ясность' ? 'Ясность' : c.label === 'ТЕСТ: методика' ? 'Методика' : c.label === 'ТЕСТ: представление' ? 'Представление' : c.label)}
+            value={scores[c.code] ?? ''}
+            disabled={!editable || busy || !validMax}
+            onChange={e => onScore(c.code, e.target.value)}>
+            <option value="">Не оценено</option>
+            {validMax && Array.from({length: c.max + 1}, (_, value) =>
+              <option key={value} value={value}>{value}</option>)}
+          </select>
+        </label>;
+      })}
+    </div>
+
+    {!summary.draftValid && <p role="alert" className="text-sm text-red-700">
+      Проверьте критерии и выставленные баллы.
+    </p>}
+
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-blue-50 p-4" aria-live="polite">
+      <div>
+        <p className="font-bold">{finalized ? 'Итоговый балл' : 'Набранные баллы'}</p>
+        <p className="text-xs text-slate-500">{summary.complete ? 'Все критерии заполнены' : 'Неоценённые критерии не учитываются'}</p>
+        {editable && dirty && saved && <p className="mt-1 text-xs font-medium text-slate-700" data-expert-saved-score>Сохранённые баллы: {saved.filled ? saved.total + ' / ' + saved.maximum : '—'}</p>}
+      </div>
+      <p className="text-2xl font-black text-blue-700">
+        {summary.filled ? summary.total : '—'} / {summary.maximum}
+      </p>
+    </div>
+
+    <label className="block space-y-2">
+      <span className="text-sm font-bold">Комментарий эксперта</span>
+      <textarea className="min-h-28 w-full rounded-xl border border-slate-300 p-3 text-sm disabled:bg-slate-50"
+        value={comment} maxLength={2048} disabled={!editable || busy}
+        placeholder="Обоснование выставленных баллов и рекомендации"
+        onChange={e => onComment(e.target.value)}/>
+    </label>
+
+    {saveError && <p role="alert" className="text-sm text-red-700">{saveError}</p>}
+    {editable && <p role="status" data-expert-save-status={busy?'busy':dirty?'dirty':hasSavedDraft?'saved':'empty'} className={'text-sm '+(dirty?'text-amber-700':hasSavedDraft?'text-green-700':'text-slate-500')}>
+      {busy?'Подождите завершения операции…':dirty?'Есть несохранённые изменения.':hasSavedDraft?'Черновик сохранён.':'Начните выставлять баллы или добавьте комментарий.'}
+    </p>}
+    {finalized && <p className="rounded-xl bg-green-50 p-4 text-sm font-medium text-green-800">
+      Оценивание завершено. Заключение доступно только для просмотра.
+    </p>}
+    {!editable && !finalized && <p className="text-sm text-slate-600">Редактирование оценки недоступно на текущем этапе.</p>}
+
+    {editable && <div className="flex flex-wrap gap-3">
+      <button type="button" data-expert-score-action="draft" className={BTN} disabled={busy || !dirty || !summary.draftValid} onClick={onSaveDraft}>
+        Сохранить черновик
+      </button>
+      <button type="button" data-expert-score-action="final" className={APPROVE_BTN} disabled={busy || !summary.complete || confirmFinal} onClick={onAskFinal}>
+        Завершить оценивание
+      </button>
+    </div>}
+    {editable && !summary.complete && <p className="text-xs text-slate-500">{summary.draftValid
+      ? 'Для завершения заполните оставшиеся критерии: '+(summary.count-summary.filled)+'.'
+      : 'Для завершения исправьте некорректные оценки.'}</p>}
+
+    {editable && confirmFinal && summary.complete && <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+      <h3 className="font-bold">Подтвердите экспертное заключение</h3>
+      <p className="text-sm">Итоговый балл: {summary.total} из {summary.maximum}. После завершения оценивания редактирование будет недоступно.</p>
+      <div className="flex flex-wrap gap-3">
+        <button type="button" data-expert-score-action="confirm" className={APPROVE_BTN} disabled={busy} onClick={onConfirmFinal}>Подтвердить оценивание</button>
+        <button type="button" data-expert-score-action="cancel" className={BTN} disabled={busy} onClick={onCancelFinal}>Отмена</button>
+      </div>
+    </div>}
+  </section>;
+}
+
+function Expert({ overview, act, revision, reload, busy=false }) {
   const [assignments, setAssignments] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [filter, setFilter] = useState('all');
+  const [search, setSearch] = useState('');
   const [selected, setSelected] = useState(null);
+  const assessmentRef = useRef(null);
   const [detail, setDetail] = useState(null);
   const [scores, setScores] = useState({});
   const [comment, setComment] = useState('');
-  const [dirty, setDirty] = useState(false);
+  const saving = useRef(false);
+  const [saveError, setSaveError] = useState('');
   const [confirmFinal, setConfirmFinal] = useState(false);
 
   const allowed = overview.can_assess === true;
-  const review = overview.configuration?.status === 'review';
+  const review = expertReviewAvailable(overview.configuration?.status);
 
   useEffect(() => {
     let alive = true;
 
     if (!allowed) return () => { alive = false; };
 
-    api.assignments().then(rows => {
-      if (alive) setAssignments(rows);
+    setLoadError('');
+    setAssignments(null);
+    api.assignments().then(async rows => {
+      if (!Array.isArray(rows) || rows.some(row => typeof row.application_id !== 'string')) {
+        throw new Error('Invalid assignment list');
+      }
+      const coded = await Promise.all(rows.map(async row => ({
+        ...row, work_code: await expertWorkCode(row.application_id),
+      })));
+      if (alive) setAssignments(coded);
     }).catch(error => {
       if (alive) setLoadError(workspaceError(error));
     });
@@ -4280,53 +4755,63 @@ function Expert({ overview, act, revision }) {
     return () => { alive = false; };
   }, [allowed, revision]);
 
+  useEffect(() => {
+    if (selected && detail) assessmentRef.current?.scrollIntoView({block: 'start'});
+  }, [selected, detail]);
+
+  const rows = assignments ?? [];
+  const active = rows.find(j => j.id === selected);
+  const criteria = active?.criteria ?? [];
+  const editable = Boolean(review && active && active.finalized === false);
+  const summary = expertDraftSummary(criteria, scores);
+  const dirty = Boolean(detail && active && active.finalized === false &&
+    expertDraftChanged(active, summary, comment));
+
+  useEffect(() => {
+    if (!dirty) return;
+    function protect(event) { event.preventDefault(); event.returnValue = ''; }
+    function protectShell(event) {
+      if (expertShellNavigationButton(event.target) &&
+          !window.confirm('Несохранённые оценки будут потеряны. Покинуть рабочее место эксперта?')) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }
+    window.addEventListener('beforeunload', protect);
+    document.addEventListener('click', protectShell, true);
+    return () => {
+      window.removeEventListener('beforeunload', protect);
+      document.removeEventListener('click', protectShell, true);
+    };
+  }, [dirty]);
+
   if (!allowed) return <section className={BOX}>
     <h2 className="text-xl font-bold">Кабинет эксперта</h2>
     <p>Полномочия эксперта предоставляет администратор или организатор конкурса.</p>
   </section>;
 
-  const rows = assignments ?? [];
-  const completed = rows.filter(j => j.finalized === true).length;
-  const pending = rows.filter(j => j.finalized === false).length;
-
-  const active = rows.find(j => j.id === selected);
-  const criteria = active?.criteria ?? [];
-
-  const editable = Boolean(review && active && active.finalized === false);
-
-  const scoreValid = c => {
-    const raw = scores[c.code];
-    if (raw === undefined || raw === null || String(raw).trim() === '') return false;
-    const value = Number(raw);
-    return Number.isInteger(value) &&
-      Number.isFinite(c.max) &&
-      value >= 0 && value <= c.max;
-  };
-
-  const valid = criteria.length > 0 && criteria.every(scoreValid);
-
-  const total = criteria.reduce(
-    (sum, c) => sum + (scoreValid(c) ? Number(scores[c.code]) : 0),
-    0
-  );
-
-  const maximum = criteria.reduce((sum, c) => sum + c.max, 0);
-
-  const visible = rows.filter(j =>
-    filter === 'all' ||
-    (filter === 'pending' && j.finalized === false) ||
-    (filter === 'completed' && j.finalized === true)
-  );
+  function refreshAssignments() {
+    if (busy || saving.current) return;
+    if (dirty && !window.confirm('Несохранённые оценки будут потеряны. Обновить список работ?')) return;
+    reload();
+  }
 
   function openWork(j) {
-    if (j.id === selected && detail) return;
+    if (busy || saving.current) return;
+    if (j.id === selected && detail) {
+      assessmentRef.current?.scrollIntoView({block: 'start'});
+      return;
+    }
 
     if (dirty && !window.confirm('Несохранённые оценки будут потеряны. Открыть другую работу?')) {
       return;
     }
 
     act(async () => {
-      const loaded = await api.detail(j.application_id);
+      const loaded = await api.expertDetail(j.application_id);
+      if (loaded?.expert_view !== true || loaded.application?.id !== j.application_id ||
+          !Array.isArray(loaded.materials)) throw new Error('Expert package contract mismatch');
+      setSaveError('');
       setSelected(j.id);
       setDetail(loaded);
       setScores(Object.fromEntries(
@@ -4338,256 +4823,90 @@ function Expert({ overview, act, revision }) {
         ])
       ));
       setComment(j.comment ?? '');
-      setDirty(false);
       setConfirmFinal(false);
-    }, 'Конкурсная работа загружена', false);
+    }, '', false);
   }
 
-  function save(finalized) {
-    if (!editable || !valid || !detail) return;
-    if (finalized && !confirmFinal) return;
-
-    const payload = {
-      expected_version: active.version,
-      scores: Object.fromEntries(
-        criteria.map(c => [c.code, Number(scores[c.code])])
-      ),
-      comment,
-      finalized
-    };
-
-    act(
-      () => api.score(active.id, payload),
-      finalized ? 'Оценивание завершено' : 'Черновик оценки сохранён'
-    );
+  function closeWork() {
+    if (busy || saving.current) return;
+    if (dirty && !window.confirm('Несохранённые оценки будут потеряны. Вернуться к списку?')) return;
+    setSaveError('');
+    setSelected(null);
+    setDetail(null);
+    setScores({});
+    setComment('');
+    setConfirmFinal(false);
   }
 
-  return <>
-    <section
-      data-expert-dashboard="true"
-      className="grid gap-4 sm:grid-cols-3"
-    >
-      {[
-        ['Всего работ', rows.length, 'text-slate-900'],
-        ['Ожидают оценки', pending, 'text-amber-700'],
-        ['Оценено', completed, 'text-green-700']
-      ].map(([label, count, color]) =>
-        <div key={label} className="rounded-2xl border border-slate-200 bg-white p-5">
-          <p className="text-sm font-medium text-slate-600">{label}</p>
-          <p className={`mt-3 text-3xl font-black ${color}`}>
-            {assignments === null ? '—' : count}
-          </p>
-        </div>
-      )}
-    </section>
+  async function save(finalized) {
+    if (!detail || saving.current) return;
+    const payload = expertAssessmentPayload(active, summary, comment, {editable,busy,dirty,confirmFinal,finalized});
+    if (!payload) return;
+    saving.current = true;
+    setSaveError('');
+    try {
+      await act(async () => {
+        let result;
+        try { result = await requestExpertAssessment(api, active.id, payload); }
+        catch (error) { setSaveError(workspaceError(error)); throw error; }
+        setAssignments(previous => previous?.map(row => row.id === active.id ? {
+          ...row, scores: result.scores, comment: payload.comment,
+          version: result.version, finalized: result.finalized
+        } : row) ?? previous);
+        setScores(Object.fromEntries(criteria.map(c => [
+          c.code, Object.hasOwn(result.scores, c.code) ? String(result.scores[c.code]) : ''
+        ])));
+        setConfirmFinal(false);
+      }, finalized ? 'Оценивание завершено' : 'Черновик оценки сохранён', false);
+    } finally { saving.current = false; }
+  }
 
-    <section data-expert-assignments="true" className={BOX}>
-      <h2 className="text-xl font-bold">Назначенные конкурсные работы</h2>
-      <p className="text-sm text-slate-500">
-        Вам доступны только работы, назначенные оргкомитетом.
-      </p>
+  if (!active || !detail) return <ExpertAssignments
+      assignments={assignments}
+      loadError={loadError}
+      filter={filter}
+      setFilter={setFilter}
+      search={search}
+      setSearch={setSearch}
+      review={review}
+      onRefresh={refreshAssignments}
+      onOpen={openWork}
+      selected={selected}
+    />;
 
-      <div className="flex flex-wrap gap-2">
-        {[
-          ['all', 'Все', rows.length],
-          ['pending', 'Ожидают оценки', pending],
-          ['completed', 'Завершённые', completed]
-        ].map(([key, title, count]) =>
-          <button
-            key={key}
-            type="button"
-            className={filter === key ? PRIMARY_BTN : BTN}
-            aria-pressed={filter === key}
-            onClick={() => setFilter(key)}
-          >
-            {title} ({assignments === null ? '—' : count})
-          </button>
-        )}
-      </div>
-
-      {!review && <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">
-        Оценивание доступно только на этапе рассмотрения и оценивания.
-      </p>}
-
-      {loadError && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-800">
-        {loadError}
-      </p>}
-
-      {assignments === null && !loadError &&
-        <p role="status">Загрузка назначенных работ…</p>
-      }
-
-      {assignments !== null && !loadError && rows.length === 0 &&
-        <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-5 py-10 text-center">
-          <UserRound size={36} className="mx-auto mb-4 text-slate-400"/>
-          <h3 className="font-bold text-slate-900">Работы пока не назначены</h3>
-          <p className="mx-auto mt-2 max-w-xl text-sm text-slate-500">
-            {overview.configuration?.status === 'registration'
-              ? 'После завершения приёма заявок оргкомитет распределит конкурсные работы между экспертами.'
-              : 'Назначенные оргкомитетом работы появятся в этом разделе.'}
-          </p>
-        </div>
-      }
-
-      {rows.length > 0 && visible.length === 0 &&
-        <p className="text-sm text-slate-500">В выбранной категории работ нет.</p>
-      }
-
-      {visible.map(j =>
-        <div key={j.id}
-          className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 p-4"
-        >
-          <div>
-            <h3 className="font-bold">Работа {j.application_id.slice(0, 8)}</h3>
-            <p className="mt-1 text-sm text-slate-500">
-              {j.finalized
-                ? 'Экспертное заключение завершено'
-                : Object.keys(j.scores ?? {}).length
-                  ? 'Оценки сохранены'
-                  : 'Ожидает оценивания'}
-            </p>
-          </div>
-
-          <button type="button" className={BTN} onClick={() => openWork(j)}>
-            {j.finalized ? 'Посмотреть заключение' : 'Открыть работу'}
-          </button>
-        </div>
-      )}
-    </section>
-
-    {active && detail && <section data-expert-assessment="true" className={BOX}>
-      <h2 className="text-xl font-bold">
-        Экспертное заключение
-      </h2>
-
-      <p className="text-sm text-slate-500">
-        Работа {active.application_id.slice(0, 8)}
-      </p>
-
-      <div className="rounded-xl bg-slate-50 p-4">
-        <h3 className="font-bold">Сведения о конкурсной работе</h3>
-        <p className="mt-2 text-sm">{detail.application?.position || '—'}</p>
-        <p className="text-sm">{detail.application?.organization_name || '—'}</p>
-        <p className="text-sm">{detail.application?.municipality || '—'}</p>
-      </div>
-
-      <h3 className="font-bold">Конкурсные материалы</h3>
-      <Files materials={detail.materials ?? []} act={act}/>
-
-      <h3 className="text-lg font-bold">Оценивание по критериям</h3>
-
-      {criteria.map(c =>
-        <div key={c.code} className="rounded-xl border border-slate-200 p-4">
-          <Field
-            label={`${c.label}: от 0 до ${c.max}`}
-            type="number"
-            min="0"
-            max={c.max}
-            step="1"
-            disabled={!editable}
-            value={scores[c.code] ?? ''}
-            onChange={e => {
-              setScores(v => ({...v, [c.code]: e.target.value}));
-              setDirty(true);
-              setConfirmFinal(false);
-            }}
-          />
-
-          {String(scores[c.code] ?? '') !== '' && !scoreValid(c) &&
-            <p className="mt-2 text-sm text-red-700">
-              Укажите целое число от 0 до {c.max}.
-            </p>
-          }
-        </div>
-      )}
-
-      <div className="flex items-center justify-between rounded-xl bg-blue-50 p-5">
-        <div>
-          <p className="font-bold">Суммарный балл</p>
-          <p className="text-xs text-slate-500">
-            {valid ? 'Все критерии заполнены' : 'Заполните все критерии'}
-          </p>
-        </div>
-        <p className="text-3xl font-black text-blue-700">
-          {total} / {maximum}
-        </p>
-      </div>
-
-      <label className="block space-y-2">
-        <span className="text-sm font-bold">Комментарий эксперта</span>
-        <textarea
-          className="min-h-28 w-full rounded-xl border border-slate-300 p-3 text-sm"
-          value={comment}
-          maxLength={2048}
-          disabled={!editable}
-          placeholder="Обоснование выставленных баллов и рекомендации"
-          onChange={e => {
-            setComment(e.target.value);
-            setDirty(true);
-            setConfirmFinal(false);
-          }}
-        />
-      </label>
-
-      {dirty && editable && <p className="text-sm text-amber-700">
-        Есть несохранённые изменения.
-      </p>}
-
-      {active.finalized && <p className="rounded-xl bg-green-50 p-4 font-medium text-green-800">
-        Оценивание завершено. Заключение доступно только для просмотра.
-      </p>}
-
-      {editable && <div className="flex flex-wrap gap-3">
-        <button
-          type="button"
-          className={BTN}
-          disabled={!valid}
-          onClick={() => save(false)}
-        >
-          Сохранить черновик оценки
-        </button>
-
-        <button
-          type="button"
-          className={APPROVE_BTN}
-          disabled={!valid}
-          onClick={() => setConfirmFinal(true)}
-        >
-          Завершить оценивание
-        </button>
-      </div>}
-
-      {editable && confirmFinal &&
-        <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-5">
-          <h3 className="font-bold">Подтвердите экспертное заключение</h3>
-          <p className="text-sm">
-            Итоговый балл: {total} из {maximum}.
-            После завершения оценивания редактирование будет недоступно.
-          </p>
-
-          <div className="flex flex-wrap gap-3">
-            <button type="button" className={APPROVE_BTN}
-              disabled={!valid}
-              onClick={() => save(true)}
-            >
-              Подтвердить оценивание
-            </button>
-            <button type="button" className={BTN}
-              onClick={() => setConfirmFinal(false)}
-            >
-              Отмена
-            </button>
-          </div>
-        </div>
-      }
-    </section>}
-  </>;
+  const state = EXPERT_STATES[expertAssignmentState(active)];
+  return <section ref={assessmentRef} data-expert-assessment="true" className="min-w-0 space-y-4 scroll-mt-24">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <button type="button" className={BTN} onClick={closeWork}>← К назначенным работам</button>
+      <button type="button" className={BTN + ' inline-flex items-center gap-2'} onClick={refreshAssignments}><RefreshCw size={16}/> Обновить</button>
+    </div>
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5">
+      <ExpertWorkIdentity assignment={active} heading="h2" headingClass="text-xl font-black"/>
+      <span className={'rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset ' + state.color}>{state.label}</span>
+    </div>
+    <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+      <ExpertMaterials key={active.id} detail={detail} act={act} zone={overview.configuration?.timezone}/>
+      <ExpertScoreSheet criteria={criteria} scores={scores} comment={comment}
+        editable={editable} finalized={active.finalized} dirty={dirty} busy={busy} saveError={saveError} confirmFinal={confirmFinal}
+        saved={expertSavedScore(active)} hasSavedDraft={expertAssignmentState(active)==='in_progress'}
+        onScore={(code, value) => {
+          setScores(previous => ({...previous, [code]: value}));
+          setConfirmFinal(false);
+        }}
+        onComment={value => {
+          setComment(value);
+          setConfirmFinal(false);
+        }}
+        onSaveDraft={() => save(false)} onAskFinal={() => setConfirmFinal(true)}
+        onCancelFinal={() => setConfirmFinal(false)} onConfirmFinal={() => save(true)}/>
+    </div>
+  </section>;
 }
 
 function PublicResults({ revision }) {
   const [data, setData] = useState(null), [error, setError] = useState('');
   useEffect(() => { let alive = true; api.publicResults().then(r => { if (alive) setData(r); }).catch(e => { if (alive) setError(workspaceError(e)); }); return () => { alive = false; }; }, [revision]);
-  return <section className={BOX}><h2 className="text-xl font-bold">Тестовые результаты</h2>{error && <p role="alert">{error}</p>}{!data && !error && <p role="status">Загрузка результатов…</p>}{data?.published ? <><p>Тестовая методика: среднее суммы трёх критериев. Это не официальный итог конкурса.</p><table className="w-full text-left"><thead><tr><th>Место</th><th>Код работы</th><th>Балл</th></tr></thead><tbody>{data.rows.map(r => <tr key={r.work_code}><td>{r.rank}</td><td>{r.work_code}</td><td>{r.score}</td></tr>)}</tbody></table></> : data && <p>Результаты ещё не опубликованы.</p>}</section>;
+  return <section className={BOX}><h2 className="text-xl font-bold">Результаты конкурса</h2>{error && <p role="alert">{error}</p>}{!data && !error && <p role="status">Загрузка результатов…</p>}{data?.published ? <><p>Итоговый балл — среднее суммарных баллов завершённых заключений.</p><table className="w-full text-left"><thead><tr><th>Место</th><th>Код работы</th><th>Балл</th></tr></thead><tbody>{data.rows.map(r => <tr key={r.work_code}><td>{r.rank}</td><td>{r.work_code}</td><td>{r.score}</td></tr>)}</tbody></table></> : data && <p>Результаты ещё не опубликованы.</p>}</section>;
 }
 
 export function CompetitionWorkspace({
@@ -4598,6 +4917,8 @@ export function CompetitionWorkspace({
   const { pathname , search: committeeSearch, hash: committeeHash } = useLocation();
   const [overview, setOverview] = useState(null), [publicSnapshot, setPublicSnapshot] = useState(undefined), [revision, setRevision] = useState(0), [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState(''), [loading, setLoading] = useState(true);
   const [overviewOwner, setOverviewOwner] = useState(null);
+  const [, tickIntakeClock] = useState(0);
+  useEffect(() => { const timer = window.setInterval(() => tickIntakeClock(n => n + 1), 1000); return () => window.clearInterval(timer); }, []);
   const publicConfig = publicSnapshot === undefined
     ? undefined
     : publicSnapshot?.configuration ?? null;
@@ -4605,7 +4926,19 @@ export function CompetitionWorkspace({
   const actor = useRef(userId); actor.current = userId;
   useEffect(() => { setBusy(false); setMessage(''); setError(''); }, [userId]);
   const reload = useCallback(() => setRevision(r => r + 1), []);
-  useEffect(() => { let alive = true; setLoading(true); setOverview(null); setOverviewOwner(null); setError(''); api.publicConfiguration().then(r => { if (alive) setPublicSnapshot(r); }).catch(e => { if (alive) { setPublicSnapshot(null); setError(workspaceError(e)); } }); if (!userId) { setLoading(false); return () => { alive = false; }; } api.overview().then(r => { if (alive) { setOverview(r); setOverviewOwner(userId); } }).catch(e => { if (alive) setError(workspaceError(e)); }).finally(() => { if (alive) setLoading(false); }); return () => { alive = false; }; }, [userId, revision]);
+  useEffect(() => { let alive = true; setLoading(true); setOverview(null); setOverviewOwner(null); setError(''); api.publicConfiguration().then(r => { if (alive) setPublicSnapshot(withIntakeClock(r)); }).catch(e => { if (alive) { setPublicSnapshot(null); setError(workspaceError(e)); } }); if (!userId) { setLoading(false); return () => { alive = false; }; } api.overview().then(r => { if (alive) { setOverview(withIntakeClock(r)); setOverviewOwner(userId); } }).catch(e => { if (alive) setError(workspaceError(e)); }).finally(() => { if (alive) setLoading(false); }); return () => { alive = false; }; }, [userId, revision]);
+  useEffect(() => {
+    if (!userId || !/^\/distant-teacher\/participant(?:\/|$)/.test(pathname)) return;
+    let alive = true, pending = false;
+    const timer = window.setInterval(async () => {
+      if (pending) return;
+      pending = true;
+      try { const r = await api.publicConfiguration(); if (alive) setPublicSnapshot(withIntakeClock(r)); }
+      catch { if (alive) setPublicSnapshot(null); }
+      finally { pending = false; }
+    }, 15000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [userId, pathname, revision]);
   async function act(call, success, refresh = true) { if (busy) return; const owner = actor.current; setBusy(true); setError(''); setMessage(''); try { await call(); if (actor.current === owner) { setMessage(success); if (refresh) reload(); } } catch (e) { if (actor.current === owner) setError(workspaceError(e)); } finally { if (actor.current === owner) setBusy(false); } }
   const page = pathname.split('/')[2] ?? '';
   const showPublic = !page || ['about', 'rules', 'results'].includes(page);
@@ -4631,6 +4964,12 @@ export function CompetitionWorkspace({
 
   
   
+  if (page === 'participant' && user && verifiedOverview) {
+    if (canAssess && !verifiedOverview.can_participate) return <Navigate to="/distant-teacher/expert" replace />;
+    if (!verifiedOverview.can_participate && verifiedOverview.memberships?.some(m => m.role_code === 'competition_expert')) {
+      return <ExpertRegistrationStatus state={(verifiedOverview.memberships.find(m => m.role_code === 'competition_expert').state)} user={user} messageForState={registrationMembershipMessage} reload={reload} />;
+    }
+  }
   if (page === 'participant' && user) {
     return <div className="space-y-4">
       <ParticipantHeader
@@ -4662,6 +5001,7 @@ export function CompetitionWorkspace({
           <Participant
             key={user.id}
             overview={verifiedOverview}
+            intakeConfiguration={publicConfig ?? { ...verifiedOverview.configuration, applications_enabled: false }}
             act={act}
             revision={revision}
             user={user}
@@ -4847,15 +5187,15 @@ return <div className="space-y-5">
         : page === 'expert' && user && canAssess
         ? <ExpertHeader
             user={user}
-            publicSnapshot={publicSnapshot}
+            overview={verifiedOverview}
           />
         : page === 'participant' && user
         ? <ParticipantHeader
             user={user}
             publicSnapshot={publicSnapshot}
           />
-        : <><p className="text-sm font-bold text-amber-800">ЛОКАЛЬНЫЙ ТЕСТОВЫЙ КОНКУРС — НЕ ОФИЦИАЛЬНЫЙ ПРИЁМ</p><h1 className="text-3xl font-black text-slate-900">{publicConfig?.title ?? 'Учитель дистанционного образования'}</h1><p>{publicConfig === undefined ? 'Загрузка конфигурации…' : publicConfig ? STAGES[publicConfig.status] : 'Конкурс пока не настроен'} · {publicConfig?.timezone ?? 'Часовой пояс не задан'}</p>{publicConfig?.applications_open_at && <p>{formatCompetitionDate(publicConfig.applications_open_at, publicConfig.timezone)} — {formatCompetitionDate(publicConfig.applications_close_at, publicConfig.timezone)}</p>}</>}
-    <nav aria-label="Рабочие кабинеты конкурса" className="flex flex-wrap gap-2">{[['', 'Главная'], ['rules', 'Положение'], ['participant', 'Участнику'], ['committee', 'Оргкомитет'], ['settings', 'Настройки'], ['expert', 'Эксперту'], ['results', 'Результаты']].filter(([path]) => {
+        : <>{publicSnapshot?.synthetic !== false && <p className="text-sm font-bold text-amber-800">Локальный стенд — не официальный приём</p>}<h1 className="text-3xl font-black text-slate-900">{publicConfig?.title ?? 'Учитель дистанционного образования'}</h1><p>{publicConfig === undefined ? 'Загрузка конфигурации…' : publicConfig ? STAGES[publicConfig.status] : 'Конкурс пока не настроен'} · {publicConfig?.timezone ?? 'Часовой пояс не задан'}</p>{publicConfig?.applications_open_at && <p>{formatCompetitionDate(publicConfig.applications_open_at, publicConfig.timezone)} — {formatCompetitionDate(publicConfig.applications_close_at, publicConfig.timezone)}</p>}</>}
+    {page !== 'expert' && <nav aria-label="Рабочие кабинеты конкурса" className="flex flex-wrap gap-2">{[['', 'Главная'], ['rules', 'Положение'], ['participant', 'Участнику'], ['committee', 'Оргкомитет'], ['settings', 'Настройки'], ['expert', 'Эксперту'], ['results', 'Результаты']].filter(([path]) => {
       if (path === 'committee' || path === 'settings') {
         return canManage;
       }
@@ -4863,22 +5203,22 @@ return <div className="space-y-5">
         return canAssess;
       }
       return true;
-    }).map(([path, title]) => <NavLink key={path} to={'/distant-teacher' + (path ? '/' + path : '')} end className={BTN}>{title}</NavLink>)}</nav></header>
+    }).map(([path, title]) => <NavLink key={path} to={'/distant-teacher' + (path ? '/' + path : '')} end className={BTN}>{title}</NavLink>)}</nav>}</header>
     <div aria-live="polite">{message && <p role="status" className="rounded-xl bg-green-50 p-4 text-green-900">{message}</p>}{error && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-900">{error}</p>}</div>
     {busy && <p role="status">Сохраняем и проверяем фактическое состояние…</p>}
     <fieldset disabled={busy} className="space-y-5">
-      {showPublic && page !== 'results' && <section className={BOX}><h2 className="text-xl font-bold">Локальная демонстрация сквозного конкурса</h2><p>Работают запрос допуска, решение оргкомитета, черновик, отдельное подтверждение тестового согласия, текстовые материалы, подача, назначение эксперта, оценка и публикация тестового рейтинга.</p><p>Юридически утверждённые положение, согласие, критерии и дипломы в эту демонстрацию не включены. Публичные результаты не содержат персональных данных.</p><Link className={BTN} to="/distant-teacher/participant">Открыть кабинет участника</Link></section>}
+      {showPublic && page !== 'results' && <section className={BOX}><h2 className="text-xl font-bold">Участие в конкурсе</h2><p>Откройте личный кабинет, чтобы подготовить заявку и конкурсные материалы.</p><Link className={BTN} to="/distant-teacher/participant">Открыть кабинет участника</Link></section>}
       {page === 'results' && <PublicResults revision={revision} />}
       {!showPublic && !user && <section className={BOX}><p>Войдите в личный кабинет ОбрПортала. Вход не предоставляет конкурсные полномочия автоматически.</p><Link className={BTN} to={'/login?source=distant-teacher&returnTo=' + encodeURIComponent(pathname)}>Войти в ОбрПортал</Link></section>}
       {!showPublic && user && loading && <p className={BOX}>Загрузка фактического состояния…</p>}
       {!showPublic && user && !loading && verifiedOverview && <>
-        {page === 'participant' && <Participant key={user.id} overview={overview} act={act} revision={revision} user={user} busy={busy} />}
+        {page === 'participant' && <Participant key={user.id} overview={overview} intakeConfiguration={publicConfig ?? { ...overview.configuration, applications_enabled: false }} act={act} revision={revision} user={user} busy={busy} />}
         {page === 'settings' && <Configuration overview={overview} act={act} revision={revision} />}
         {page === 'committee' && <Organizer overview={overview} act={act} revision={revision} userId={userId} />}
-        {page === 'expert' && <Expert key={user.id} overview={overview} act={act} revision={revision} />}
-        <button className={`${BTN} inline-flex items-center gap-2`} onClick={reload}><RefreshCw size={16}/>Обновить фактические данные</button>
+        {page === 'expert' && <Expert key={user.id} overview={overview} act={act} revision={revision} reload={reload} busy={busy} />}
+        {page !== 'expert' && <button className={`${BTN} inline-flex items-center gap-2`} onClick={reload}><RefreshCw size={16}/>Обновить фактические данные</button>}
       </>}
-      {!showPublic && user && !loading && !overview && <section className={BOX}><p>Если конкурс ещё не создан, операция доступна только по отдельному контролируемому разрешению оператора.</p><button className={BTN} onClick={() => act(() => api.create({ slug: 'distant-teacher', title: 'Учитель дистанционного образования', timezone: 'Asia/Yekaterinburg' }), 'Тестовый конкурс создан в draft')}>Создать тестовый конкурс</button></section>}
+      {!showPublic && user && !loading && !overview && <section className={BOX}><p>Если конкурс ещё не создан, операция доступна только по отдельному контролируемому разрешению оператора.</p><button className={BTN} onClick={() => act(() => api.create({ slug: 'distant-teacher', title: 'Учитель дистанционного образования', timezone: 'Asia/Yekaterinburg' }), publicSnapshot?.synthetic === false ? 'Конкурс создан в режиме подготовки' : 'Тестовый конкурс создан в draft')}>{publicSnapshot?.synthetic === false ? 'Создать конкурс' : 'Создать тестовый конкурс'}</button></section>}
     </fieldset>
   </div>;
 }

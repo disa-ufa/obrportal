@@ -7,6 +7,8 @@ import {
 } from "lucide-react";
 
 import { userHasRole } from "../../utils/adminState";
+import { useLocation } from "react-router-dom";
+import { competitionWorkspaceApi } from "../../api/client";
 
 const ROLE_LABELS = {
   admin: "Администратор",
@@ -96,6 +98,26 @@ function getRoleLabel(user, roleCode) {
   return role?.name || "Пользователь";
 }
 
+// Contest roles are contextual, not a change to the user's global portal roles.
+function contestMenuKind(pathname) {
+  if (/^\/distant-teacher\/participant\/?$/.test(pathname)) return "participant";
+  if (/^\/distant-teacher\/expert\/?$/.test(pathname)) return "expert";
+  return null;
+}
+
+function contestMenuVerified(kind, overview) {
+  return Array.isArray(overview?.roles) &&
+    (kind === "participant" ? overview.can_participate === true && overview.roles.includes("competition_participant") :
+      kind === "expert" ? overview.can_assess === true && overview.roles.includes("competition_expert") : false);
+}
+
+function contestMenuRole(pathname, userId, verified) {
+  const kind = contestMenuKind(pathname);
+  if (!kind || !userId || verified?.userId !== userId ||
+      verified?.kind !== kind || verified.approved !== true) return null;
+  return kind === "expert" ? "Эксперт конкурса" : "Участник конкурса";
+}
+
 export function AuthenticatedUserMenu({
   user,
   isAdmin,
@@ -104,6 +126,26 @@ export function AuthenticatedUserMenu({
 }) {
   const [open, setOpen] = useState(false);
   const menuRef = useRef(null);
+  const { pathname } = useLocation();
+  const userId = user?.id;
+  const contestKind = contestMenuKind(pathname);
+  const [contestRole, setContestRole] = useState(null);
+
+  useEffect(() => {
+    setContestRole(null);
+    if (!userId || !contestKind ||
+        import.meta.env.VITE_COMPETITION_WORKSPACE_ENABLED !== "true") return;
+    let active = true;
+    competitionWorkspaceApi.overview().then(overview => {
+      if (!active) return;
+      setContestRole({
+        userId,
+        kind: contestKind,
+        approved: contestMenuVerified(contestKind, overview)
+      });
+    }).catch(() => { if (active) setContestRole(null); });
+    return () => { active = false; };
+  }, [userId, contestKind]);
 
   const roleCode = useMemo(
     () => getPrimaryRoleCode(user, isAdmin),
@@ -121,10 +163,8 @@ export function AuthenticatedUserMenu({
     () => getUserInitials(user),
     [user]
   );
-  const roleLabel = useMemo(
-    () => getRoleLabel(user, roleCode),
-    [user, roleCode]
-  );
+  const roleLabel = contestMenuRole(pathname, userId, contestRole) ||
+    getRoleLabel(user, roleCode);
 
   useEffect(() => {
     if (!open) {

@@ -60,7 +60,7 @@ def test_registration_document_and_text_contract():
 
 
 def test_mail_local_link_and_expiry():
-    cfg = SimpleNamespace(email_from_name='Synthetic', email_from_address='sender@example.invalid')
+    cfg = SimpleNamespace(email_from_name='Synthetic', email_from_address='sender@example.invalid', public_base_url='http://127.0.0.1:18082')
     token = secrets.token_urlsafe(24)
     arguments = dict(recipient='recipient@example.invalid', user_email='recipient@example.invalid',
                      expires_at=datetime(2030, 1, 1, tzinfo=timezone.utc),
@@ -233,3 +233,36 @@ def test_mail_bridge_recipient_and_generation_guards(tmp_path):
     assert not bridge.permitted_external_message(message, cfg)
     assert bridge.queue_external_message(message, cfg) == (False, 'external_recipient_not_authorized')
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("base", ["http://127.0.0.1:62658", "http://localhost:62658", "http://127.0.0.1:18082", "http://localhost"])
+@pytest.mark.parametrize("recovery", [False, True])
+def test_mail_binds_configured_local_origin(base, recovery):
+    cfg = SimpleNamespace(email_from_name='Synthetic', email_from_address='sender@example.invalid', public_base_url=base)
+    path = 'reset-password' if recovery else 'set-password'
+    url = base + '/distant-teacher/' + path + '?token=' + 'a'*32
+    arguments = dict(recipient='recipient@example.invalid', user_email='recipient@example.invalid',
+                     expires_at=datetime(2030, 1, 1, tzinfo=timezone.utc), email_settings=cfg, recovery=recovery)
+    message = mail.build_competition_email(url=url, **arguments)
+    assert url in message.get_body(preferencelist=('plain',)).get_content()
+    assert url in message.get_body(preferencelist=('html',)).get_content()
+    from urllib.parse import urlsplit
+    parts = urlsplit(base)
+    wrong_port = 18083 if (parts.port or 80) != 18083 else 18084
+    for invalid in (url.replace(base, f'http://{parts.hostname}:{wrong_port}'),
+                    url.replace(parts.hostname, 'example.invalid'),
+                    url.replace(base, f'http://{parts.hostname}:0'),
+                    url.replace('http:', 'https:'), url + '#fragment', url + '&extra=1',
+                    url.replace('http://', 'http://user@'), url.replace('a'*32, 'short')):
+        with pytest.raises(ValueError):
+            mail.build_competition_email(url=invalid, **arguments)
+
+
+@pytest.mark.parametrize("base", ["https://127.0.0.1:18082", "http://example.invalid:18082",
+    "http://127.0.0.1:0", "http://user@127.0.0.1:18082", "http://127.0.0.1:18082/path", "http://127.0.0.1:18082?extra=1"])
+def test_mail_rejects_nonlocal_or_ambiguous_configured_origin(base):
+    cfg = SimpleNamespace(email_from_name='Synthetic', email_from_address='sender@example.invalid', public_base_url=base)
+    with pytest.raises(ValueError):
+        mail.build_competition_email(recipient='recipient@example.invalid', user_email='recipient@example.invalid',
+            url=base+'/distant-teacher/set-password?token='+'a'*32, recovery=False,
+            expires_at=datetime(2030, 1, 1, tzinfo=timezone.utc), email_settings=cfg)

@@ -14,7 +14,7 @@ NOW = datetime(2026, 11, 23, 12, 0, tzinfo=timezone.utc)
 def ready(**changes):
     data = dict(
         authenticated=True, account_active=True, email_verified=True,
-        admission_verified=True, competition_status="registration",
+        admission_verified=True, competition_status="registration", applications_enabled=True,
         applications_open_at=NOW - timedelta(days=1),
         applications_close_at=NOW + timedelta(days=1), evaluated_at=NOW,
     )
@@ -63,8 +63,10 @@ class CompetitionEntryReadModelTests(unittest.TestCase):
     def test_unconfigured_competition_denied(self):
         self.assertEqual(assess_competition_entry(ready(competition_status=None)).state, "competition_unconfigured")
 
-    def test_nonregistration_state_denied(self):
-        self.assertEqual(assess_competition_entry(ready(competition_status="review")).state, "registration_closed")
+    def test_review_open_and_final_closed(self):
+        self.assertEqual(assess_competition_entry(ready(competition_status="review")).state, "eligible_read_only")
+        self.assertEqual(assess_competition_entry(ready(competition_status="final")).state, "registration_closed")
+        self.assertEqual(assess_competition_entry(ready(applications_enabled=False)).state, "registration_closed")
 
     def test_missing_window_denied(self):
         self.assertEqual(assess_competition_entry(ready(applications_close_at=None)).state, "registration_closed")
@@ -89,7 +91,7 @@ class CompetitionEntryReadModelTests(unittest.TestCase):
         self.assert_read_only(d)
 
     def test_owned_submitted_visible_even_when_closed(self):
-        d = assess_competition_entry(ready(competition_status="review", owned_application_verified=True, application_status="submitted"))
+        d = assess_competition_entry(ready(competition_status="review", applications_enabled=False, owned_application_verified=True, application_status="submitted"))
         self.assertEqual(d.own_application_status, "submitted")
         self.assertFalse(d.registration_open)
         self.assert_read_only(d)

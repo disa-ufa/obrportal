@@ -26,7 +26,7 @@ class DraftGuardC42ATests(unittest.TestCase):
         self.facts = DraftWriteFacts(
             self.user, self.contest, True, True, self.role, self.proof,
             "registration", now - timedelta(days=1),
-            now + timedelta(days=1), now, True,
+            now + timedelta(days=1), now, True, applications_enabled=True,
         )
         self.draft = OwnedDraftSnapshot(
             "draft-1", self.contest, self.user, "draft", 3,
@@ -117,8 +117,10 @@ class DraftGuardC42ATests(unittest.TestCase):
     def test_membership_expert_only(self):
         self.denied("draft.membership_not_verified", facts=replace(self.facts, membership=replace(self.proof, verified_role_codes=frozenset({"competition_expert"}))))
 
-    def test_not_registration_state(self):
-        self.denied("draft.registration_closed", facts=replace(self.facts, competition_status="review"))
+    def test_review_open_and_final_closed(self):
+        self.assertEqual(self.plan(facts=replace(self.facts, competition_status="review")).operation, "create")
+        self.denied("draft.registration_closed", facts=replace(self.facts, competition_status="final"))
+        self.denied("draft.registration_closed", facts=replace(self.facts, applications_enabled=False))
 
     def test_before_open(self):
         self.denied("draft.registration_closed", facts=replace(self.facts, evaluated_at=self.facts.applications_open_at - timedelta(seconds=1)))

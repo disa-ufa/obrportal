@@ -1,3 +1,4 @@
+import { intakeServerNow, intakeWindowOpen } from './competitionIntake.mjs';
 export const HERO_TEXT = {
   unavailable: "\u0421\u0432\u0435\u0434\u0435\u043d\u0438\u044f \u043e \u043a\u043e\u043d\u043a\u0443\u0440\u0441\u0435 \u043d\u0435\u0434\u043e\u0441\u0442\u0443\u043f\u043d\u044b",
   loading: "\u0423\u0442\u043e\u0447\u043d\u044f\u0435\u043c \u0441\u0442\u0430\u0442\u0443\u0441 \u043a\u043e\u043d\u043a\u0443\u0440\u0441\u0430\u2026",
@@ -136,11 +137,11 @@ export function competitionHero(data, now) {
     };
   }
 
-  if (cfg.status === "registration") {
-    result.status = now < start
-      ? T.before : now >= end ? T.after : T.open;
-
-    result.open = now >= start && now < end;
+  if (["registration", "review"].includes(cfg.status)) {
+    const clock = intakeServerNow(cfg, now);
+    result.open = intakeWindowOpen(cfg, now);
+    result.status = !Number.isFinite(clock) || cfg.applications_enabled !== true
+      ? T.disabled : clock < start ? T.before : clock >= end ? T.after : T.open;
     result.tone = result.open ? "open" : "neutral";
   }
 

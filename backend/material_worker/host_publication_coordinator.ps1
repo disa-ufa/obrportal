@@ -16,8 +16,8 @@ function Invoke-ObrPublicationTransportR14B {
     $Directory = Get-ObrQueueJobDir $Root $Operation
     $Docker = Get-ObrDocker
     $DockerContext = @("--context", "desktop-linux")
-    $QualifiedImage = if ($Phase -cin @('preflight','prepare','commit')) { 'sha256:6fc7c4882206d383a10c6dedcdc90ea07250343bcb1f1f19bcf51457b70542d6' } else { 'sha256:06b084b971f9f67a5d49a4b1e16a325de654a6ab5627b64632ef19c9c7f27748' }
-    $Roles = @{ preflight = '14118657543c0e23d99242eafd0b4372f2311d32bce7e6b95d2dd736174d48ac'; commit = '14118657543c0e23d99242eafd0b4372f2311d32bce7e6b95d2dd736174d48ac'; prepare = 'da59cb5ddd2e0c9ecbb775730b96bd797db3bbe8328da7a079aa7f23c7566490'; observe = 'd39303c652bd7613931a2e4e08c03589c59266c7c9bf944410637aa65345d905'; verify = 'a81d482ccc0284730a22dfe3ebe594ebb67a34bf9f389e4f46b93335b4e069d9' }
+    $QualifiedImage = if ($Phase -cin @('preflight','prepare','commit')) { 'sha256:75ce0a95646f2499a142e0d7b3a593057dd30727c15834cd7fc31117acde061c' } else { 'sha256:06b084b971f9f67a5d49a4b1e16a325de654a6ab5627b64632ef19c9c7f27748' }
+    $Roles = @{ preflight = 'b009bb3175595a003a06beb38df469ad550eea9b415dc6aac0d129f6dd34f53e'; commit = 'b009bb3175595a003a06beb38df469ad550eea9b415dc6aac0d129f6dd34f53e'; prepare = '682740263cdaaae77deac899b44c885212b9ecb7e9dadf10eda987a4d31a1ca5'; observe = 'd39303c652bd7613931a2e4e08c03589c59266c7c9bf944410637aa65345d905'; verify = 'a81d482ccc0284730a22dfe3ebe594ebb67a34bf9f389e4f46b93335b4e069d9' }
     Assert-ObrPub ($Phase -cin @("preflight","prepare","commit","observe","verify")) "R16_PHASE_INVALID"
     $RoleId = $Roles[$Phase]
     $Check = Invoke-ObrBoundedProcess $Docker ($DockerContext + @("inspect", "--format", '{{.Id}}|{{.Image}}|{{.State.Running}}', $RoleId)) -TimeoutSeconds 10
@@ -87,6 +87,11 @@ function Invoke-ObrPublicationJson {
 
     $Wire = ConvertTo-Json -InputObject $Request -Depth 40 -Compress
     $Reply = Invoke-ObrPublicationContainer $Runtime $Root $Operation $Phase $Wire
+    # A narrowly typed preflight denial is the only automatically deferred failure.
+    if ($Phase -ceq "preflight" -and $Reply.exit_code -eq 2 -and $Reply.stdout -ceq "" -and
+        $Reply.stderr -cmatch '\APUBLICATION_EXECUTOR_ERROR=package[.]intake_paused\r?\n?\z') {
+        throw "PUBLICATION_INTAKE_PAUSED"
+    }
     Assert-ObrPub ($Reply.exit_code -eq 0 -and $Reply.stderr.Length -eq 0) "PUBLICATION_EXECUTOR_FAILED"
     $Raw = $Reply.stdout.Trim()
     Assert-ObrPub ($Raw -cmatch '\A\{[^\r\n]*\}\z') "PUBLICATION_EXECUTOR_RESPONSE_INVALID"
@@ -181,6 +186,14 @@ function Invoke-ObrQueuedPublication {
             Assert-ObrPub (
                 $Processed.state -ceq "verified" -and $Processed.operation_id -ceq $Operation
             ) "PUBLICATION_QUEUE_OUTPUT_NOT_VERIFIED"
+            # Processing can outlast the intake window. Reauthorize before promotion.
+            $FreshPlan = Invoke-ObrPublicationJson $Runtime $Root $Operation "preflight" $Request
+            Assert-ObrPub (
+                (ConvertTo-Json -InputObject $FreshPlan -Depth 40 -Compress) -ceq
+                (ConvertTo-Json -InputObject $Plan -Depth 40 -Compress)
+            ) "PUBLICATION_PREFLIGHT_PLAN_CHANGED"
+            Assert-ObrLocalAuthorizedPlan $Job $FreshPlan
+            $Plan = $FreshPlan
         }
 
         $Context = Get-ObrPubContext $Root $Operation

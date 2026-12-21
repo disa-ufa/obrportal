@@ -2066,7 +2066,7 @@ export const getAdminMintrudMissingApplicabilityPreview = (parameters = {}) => {
 // Registration requests remain bound to the session that loaded consent.
 export async function competitionAccountRegistrationRequest(
   owner,
-  { method = "GET", data, signal } = {},
+  { method = "GET", data, signal, requestedRole } = {},
 ) {
   const token = owner?.accessToken;
 
@@ -2093,7 +2093,8 @@ export async function competitionAccountRegistrationRequest(
 
   try {
     result = await request(
-      "/api/v1/competitions/distant-teacher/workspace/registration",
+      "/api/v1/competitions/distant-teacher/workspace/registration" +
+        (method === "GET" && requestedRole ? "?" + new URLSearchParams({ requested_role: requestedRole }) : ""),
       {
         method,
         signal,
@@ -2219,7 +2220,8 @@ export async function committeeRegistrationRequest(
     if (typeof id !== "string" || !id) {
       throw new Error("Missing registration ID");
     }
-    path = root + "/registration-forms/" + encodeURIComponent(id);
+    path = root + "/registration-forms/" + encodeURIComponent(id) +
+      (query ? "?" + new URLSearchParams(query) : "");
   } else if (kind === "decision") {
     if (typeof id !== "string" || !id || !key) {
       throw new Error("Missing decision identity");

@@ -68,6 +68,12 @@ def decrypt(path):
         free=ctypes.WinDLL('kernel32').LocalFree; free.argtypes=[ctypes.c_void_p]; free(outgoing.data)
 
 
+def deferred_result(value):
+    return value['state']=='awaiting_confirmation' or (
+        value['state']=='accepted' and value.get('code')=='material.intake_paused'
+    )
+
+
 def main():
     config=decrypt(sys.argv[1]); spool=Path(config['spool']); key=config['signing_key'].encode()
     docker=r'C:\Program Files\Docker\Docker\resources\bin\docker.exe'
@@ -100,7 +106,7 @@ def main():
                 if status.exists():
                     previous=json.loads(status.read_bytes())['payload']; state=previous['state']
                     if state in {'published','error','review_required'}: continue
-                    if state=='awaiting_confirmation' and previous.get('next_check',0)>time.time(): continue
+                    if deferred_result(previous) and previous.get('next_check',0)>time.time(): continue
                 before=containers()
                 write(status,{'state':'processing'})
                 payload={'runtime':config['runtime'],'workspace_marker':config['workspace_marker'],
@@ -111,7 +117,7 @@ def main():
                 if process.returncode or len(process.stdout)>262144 or len(records)!=1:
                     result={'state':'review_required','code':'material.operation_incomplete'}
                 else: result=json.loads(records[0].split('=',1)[1])
-                if result['state']=='awaiting_confirmation': result['next_check']=time.time()+60
+                if deferred_result(result): result['next_check']=time.time()+60
                 write(status,result)
             except Exception:
                 # The single worker owns this private root. Preserve any pre-existing

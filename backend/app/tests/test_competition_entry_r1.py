@@ -46,6 +46,7 @@ class SelectOnlySession:
         self.users = {u: NS(id=u, hashed_password="entry-fixture-"+u, is_active=True, is_email_verified=True) for u in ("u1", "u2")}
         self.competition = NS(id="contest", status="registration", timezone="Asia/Yekaterinburg",
             applications_open_at=NOW-timedelta(days=1), applications_close_at=NOW+timedelta(days=1))
+        self.intake_enabled = True
         self.memberships = []
         self.roles = {"u1": [PARTICIPANT], "u2": [PARTICIPANT]}
         self.applications = {}
@@ -68,7 +69,11 @@ class SelectOnlySession:
 
     add = add_all = delete = flush = commit = rollback = begin = forbidden
 
-    async def execute(self, stmt):
+    async def execute(self, stmt, bound=None):
+        if str(stmt).startswith("SELECT applications_enabled FROM public.competition_workspace_settings"):
+            assert self.suppressed and bound == {"cid": "contest"}
+            self.statements.append((str(stmt), bound))
+            return Result(self.intake_enabled)
         assert isinstance(stmt, Select), "Only SELECT is allowed"
         assert stmt._for_update_arg is None, "No row locks"
         compiled = stmt.compile(dialect=postgresql.dialect())
@@ -255,7 +260,7 @@ async def test_inactive_user_denied(session):
     ("registration", NOW+timedelta(days=1), NOW+timedelta(days=2), False),
     ("registration", None, None, False),
     ("draft", NOW-timedelta(days=1), NOW+timedelta(days=1), False),
-    ("review", NOW-timedelta(days=1), NOW+timedelta(days=1), False),
+    ("review", NOW-timedelta(days=1), NOW+timedelta(days=1), True),
 ])
 async def test_registration_window_reuses_read_model(session, status, start, end, open_now):
     session.membership()
@@ -275,6 +280,7 @@ async def test_approved_own_application_is_read_only_after_close(session):
     session.membership()
     session.applications[("contest", "u1")] = "submitted"
     session.competition.status = "review"
+    session.intake_enabled = False
     response = await request()
     data = response.json()
     assert data["application_status"] == "submitted"
@@ -293,7 +299,7 @@ async def test_approved_own_application_is_read_only_after_close(session):
 async def test_endpoint_is_select_only_and_does_not_touch_write_tables(session):
     session.membership()
     assert (await request()).status_code == 200
-    assert len(session.statements) == 6  # Auth, competition, clock, membership, role, own status.
+    assert len(session.statements) == 7  # Auth, competition, clock, intake, membership, role, own status.
     for sql, params in session.statements:
         assert sql.startswith("SELECT ")
         assert not any(word in sql.upper() for word in ("INSERT ", "UPDATE ", "DELETE ", "FOR UPDATE", "CREATE "))

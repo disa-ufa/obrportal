@@ -89,7 +89,7 @@ function errorMessage(error) {
   }
 
   if (error?.detail === "competition.registration_closed") {
-    return "Период регистрации закрыт.";
+    return "Приём заявок сейчас закрыт. После возобновления попробуйте эту ссылку снова; если срок её действия истёк, запросите новое письмо.";
   }
 
   if (

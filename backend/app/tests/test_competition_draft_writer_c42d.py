@@ -18,7 +18,7 @@ class WriterTests(unittest.IsolatedAsyncioTestCase):
         self.facts = DraftWriteFacts('u-1', 'contest-2027', True, True,
             GlobalRoleEvidence('u-1', True, True, roles),
             MembershipProof('u-1', 'contest-2027', roles, True),
-            'registration', now-timedelta(days=1), now+timedelta(days=1), now, True)
+            'registration', now-timedelta(days=1), now+timedelta(days=1), now, True, applications_enabled=True)
         self.session = SimpleNamespace(execute=AsyncMock(), add=Mock(), flush=AsyncMock())
         self.application = SimpleNamespace(id='app-1', competition_id='contest-2027',
             user_id='u-1', status='draft', version=2, position='Учитель',

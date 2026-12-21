@@ -151,6 +151,8 @@ async def status(w,operation,owner_checked=False):
     }.get(value['state'],'Требуется проверка')}
     if value.get('result'): result['result']=value['result']
     if value.get('code'): result['code']=value['code']
+    if value['state']=='accepted' and value.get('code')=='material.intake_paused':
+        result['message']='Приём заявок приостановлен. Файл сохранён.'
     return result
 
 
@@ -184,7 +186,7 @@ async def content(w,vid,page=None):
     v=(await w.s.execute(select(CompetitionMaterialVersion).where(
         CompetitionMaterialVersion.id==vid,CompetitionMaterialVersion.competition_id==w.c.id))).scalar_one_or_none()
     if not v or v.technical_status!='ready': fail(404,'material.not_found')
-    await w.material_versions(v.material_id)  # Existing owner / committee / assigned-expert policy.
+    await w.require_material_version(v)  # Exact submitted version for expert-only access.
     if not v.validation_result or v.validation_result.get('policy')!=policy.POLICY_ID:
         return None
     from app.services.competition_package_objects import storage_key

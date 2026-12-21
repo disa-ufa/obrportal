@@ -19,6 +19,7 @@ from fastapi import HTTPException
 from sqlalchemy import select, text
 
 from app.core.config import settings
+from app.services.competition_intake import intake_open
 from app.services.competition_registration_local import registration_email_allowed, registration_revision_allowed
 from app.core.security import get_password_hash
 from app.models.user import User
@@ -26,6 +27,7 @@ from app.models.user_password_token import UserPasswordToken
 from app.services.competition_workspace import (
     Workspace,
     PARTICIPANT,
+    EXPERT,
     enabled,
 )
 from app.services.public_registration import (
@@ -132,7 +134,7 @@ async def registration_context(session):
             c.active_rules_revision_id,
             c.applications_open_at,
             c.applications_close_at,
-            w.synthetic
+            w.synthetic, w.applications_enabled
         FROM public.competitions c
         JOIN public.competition_workspace_settings w
           ON w.competition_id=c.id
@@ -153,15 +155,8 @@ async def registration_open(session, config):
         )
     ).scalar_one()
 
-    start = config["applications_open_at"]
-    end = config["applications_close_at"]
-
-    return (
-        config["status"] == "registration"
-        and start is not None
-        and end is not None
-        and start <= now < end
-    )
+    return intake_open(config.get("applications_enabled"), config["status"],
+                       config["applications_open_at"], config["applications_close_at"], now)
 
 
 async def current_rules(session, config):
@@ -270,6 +265,20 @@ async def current_documents(session, config, rules):
     )
 
 
+def validate_requested_role(role):
+    if role not in (PARTICIPANT, EXPERT):
+        fail(422, "competition.registration_invalid_role")
+    return role
+
+
+async def request_registration_membership(workspace, role, key):
+    # Only called from the verified contest-registration transaction.
+    validate_requested_role(role)
+    if role == EXPERT:
+        return await workspace.request_expert_registration(key)
+    return await workspace.request_membership(PARTICIPANT, key)
+
+
 async def prepare_registration(
     session,
     *,
@@ -284,8 +293,11 @@ async def prepare_registration(
     accepted_rules,
     accepted_personal_data,
     accepted_documents: AcceptedDocuments,
+    requested_role: str = PARTICIPANT,
 ):
     """Prepare a new account and its registration intent atomically."""
+
+    requested_role = validate_requested_role(requested_role)
 
     if not settings.public_registration_enabled:
         fail(503, "competition.registration_unavailable")
@@ -393,6 +405,7 @@ async def prepare_registration(
             competition_id,
             user_id,
             setup_token_id,
+            requested_role,
             last_name,
             first_name,
             middle_name,
@@ -413,6 +426,7 @@ async def prepare_registration(
             :cid,
             :uid,
             :token_id,
+            :requested_role,
             :last_name,
             :first_name,
             :middle_name,
@@ -433,6 +447,7 @@ async def prepare_registration(
         "cid": config["id"],
         "uid": user.id,
         "token_id": token.record.id,
+        "requested_role": requested_role,
         "last_name": data.last_name,
         "first_name": data.first_name,
         "middle_name": data.middle_name,
@@ -519,6 +534,7 @@ async def complete_registration(
             id,
             user_id,
             setup_token_id,
+            requested_role,
             email,
             status,
             consent_revision_id,
@@ -548,6 +564,8 @@ async def complete_registration(
     ):
         fail(400, "competition.invalid_setup_token")
 
+    requested_role = validate_requested_role(intent["requested_role"])
+
     accepted = AcceptedDocuments(
         consent_revision_id=str(intent["consent_revision_id"]),
         consent_sha256=intent["consent_text_sha256"],
@@ -562,9 +580,11 @@ async def complete_registration(
     )
 
     if not await registration_open(session, config):
-        result_status = "expired"
+        # Do not consume a valid email token or expire its intent just because
+        # the committee paused intake. Resend remains possible after reopening.
+        fail(409, "competition.registration_closed")
 
-    elif not settings.public_registration_enabled:
+    if not settings.public_registration_enabled:
         result_status = "cancelled"
 
     elif current is None or current != accepted:
@@ -598,8 +618,9 @@ async def complete_registration(
             SLUG,
         ).open(write=True)
 
-        membership = await workspace.request_membership(
-            PARTICIPANT,
+        membership = await request_registration_membership(
+            workspace,
+            requested_role,
             "registration-intent-" + str(intent["id"]),
         )
 
@@ -654,6 +675,7 @@ async def submit_existing_registration(
     accepted_rules,
     accepted_personal_data,
     accepted_documents: AcceptedDocuments,
+    requested_role: str = PARTICIPANT,
 ):
     """Submit an admission request for the authenticated account.
 
@@ -664,6 +686,7 @@ async def submit_existing_registration(
     The caller owns the transaction and security audit.
     """
 
+    requested_role = validate_requested_role(requested_role)
     config = await registration_context(session)
 
     user = (
@@ -694,7 +717,7 @@ async def submit_existing_registration(
     """,
         cid=config["id"],
         uid=user.id,
-        role=PARTICIPANT,
+        role=requested_role,
     )
 
     if existing is not None:
@@ -818,8 +841,9 @@ async def submit_existing_registration(
         SLUG,
     ).open(write=True)
 
-    membership = await workspace.request_membership(
-        PARTICIPANT,
+    membership = await request_registration_membership(
+        workspace,
+        requested_role,
         "registration-intent-" + intent_id,
     )
 
@@ -837,6 +861,7 @@ async def submit_existing_registration(
             competition_id,
             user_id,
             setup_token_id,
+            requested_role,
             last_name,
             first_name,
             middle_name,
@@ -859,6 +884,7 @@ async def submit_existing_registration(
             :cid,
             :uid,
             NULL,
+            :requested_role,
             :last_name,
             :first_name,
             :middle_name,
@@ -880,6 +906,7 @@ async def submit_existing_registration(
         "id": intent_id,
         "cid": config["id"],
         "uid": user.id,
+        "requested_role": requested_role,
         "last_name": data.last_name,
         "first_name": data.first_name,
         "middle_name": data.middle_name,

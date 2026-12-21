@@ -4,6 +4,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 
 import { getAdminPathForPage } from "../utils/adminRoutes";
 import { userHasRole } from "../utils/adminState";
+import { competitionCabinetAfterLogin } from "../utils/competitionAuthIntent";
 
 function lazyNamed(loader, exportName) {
   return lazy(() =>
@@ -400,7 +401,7 @@ export function PublicRoutes({
             initializingAuth ? (
               <PublicRouteLoadingFallback />
             ) : user ? (
-              <Navigate to="/distant-teacher" replace />
+              <Navigate to={competitionCabinetAfterLogin(user)} replace />
             ) : (
               <CompetitionLoginPage
                 email={email}

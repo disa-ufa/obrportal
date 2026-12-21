@@ -1,4 +1,4 @@
-"""Local-only competition workspace. All writes serialize Competition -> Users.
+"""Profile-scoped competition workspace. All writes serialize Competition -> Users.
 
 Reuse the qualified C42 draft repository and existing consent/material validators.
 No fallback credentials, fake frontend data, automatic privilege escalation or seed.
@@ -26,6 +26,7 @@ from app.models.competition_consent_revision import CompetitionConsentRevision
 from app.models.competition_material import CompetitionMaterial, CompetitionMaterialVersion, CompetitionSubmissionMaterial
 from app.models.user import User
 from app.services.competition_application_rules import assert_can_submit
+from app.services.competition_intake import intake_open
 from app.services.competition_consent_rules import (ACCEPTANCE_METHOD, validate_presentable_revision,
     validate_existing_acceptance, validate_acceptance_audit)
 from app.services.competition_draft_writer_c42d import (
@@ -44,6 +45,43 @@ TRANSITIONS = {'draft': {'registration', 'archived'}, 'registration': {'review'}
 CRITERIA = [{'code': 'clarity', 'label': 'ТЕСТ: ясность', 'max': 10},
             {'code': 'method', 'label': 'ТЕСТ: методика', 'max': 10},
             {'code': 'presentation', 'label': 'ТЕСТ: представление', 'max': 10}]
+OPERATIONAL_CRITERIA = [{'code': 'clarity', 'label': 'Ясность', 'max': 10},
+                        {'code': 'method', 'label': 'Методика', 'max': 10},
+                        {'code': 'presentation', 'label': 'Представление', 'max': 10}]
+RESULT_METHODS = {True: 'local-demo-mean-v1', False: 'competition-mean-v1'}
+
+
+def result_method(synthetic):
+    if type(synthetic) is not bool:
+        fail(409, 'results.profile_invalid')
+    return RESULT_METHODS[synthetic]
+
+
+def validate_result_snapshot(snapshot, synthetic):
+    if snapshot is None:
+        return
+    if (not isinstance(snapshot, dict) or snapshot.get('synthetic') is not synthetic
+            or snapshot.get('method') != result_method(synthetic)
+            or not isinstance(snapshot.get('rows'), list)):
+        fail(409, 'results.invalid_published_snapshot')
+    ids=set(); codes=set()
+    for item in snapshot['rows']:
+        if (not isinstance(item, dict) or not isinstance(item.get('application_id'), str)
+                or item['application_id'] in ids
+                or item.get('work_code') != 'work-'+hashlib.sha256(item['application_id'].encode()).hexdigest()[:12]
+                or item['work_code'] in codes
+                or not isinstance(item.get('score'), str)
+                or not re.fullmatch(r'[0-9]+[.][0-9]{2}', item['score'])
+                or (synthetic is False and Decimal(item['score']) > 30)
+                or type(item.get('rank')) is not int or item['rank'] < 1):
+            fail(409, 'results.invalid_published_snapshot')
+        ids.add(item['application_id']); codes.add(item['work_code'])
+    if synthetic is False:
+        if not ids:fail(409, 'results.invalid_published_snapshot')
+        ranked=Workspace._rank_result_rows([dict(x) for x in snapshot['rows']])
+        if ranked != snapshot['rows']:fail(409, 'results.invalid_published_snapshot')
+
+
 DEMO_CONSENT = ('ТЕСТОВОЕ СОГЛАСИЕ ДЛЯ ЛОКАЛЬНОЙ ДЕМОНСТРАЦИИ. '
                 'Не является юридически утверждённым документом. '
                 'Разрешаю обработку исключительно синтетических данных тестового конкурса.')
@@ -193,13 +231,14 @@ AND m.verified_at<=clock_timestamp() AND m.revoked_at IS NULL AND u.is_active AN
 
     async def registration(self):
         now=(await self.s.execute(select(func.clock_timestamp()))).scalar_one()
-        if (self.c.status!='registration' or not self.c.applications_open_at or not self.c.applications_close_at
-                or not self.c.applications_open_at<=now<self.c.applications_close_at):
+        if not intake_open(self.config.get('applications_enabled'), self.c.status,
+                           self.c.applications_open_at, self.c.applications_close_at, now):
             fail(409, 'competition.registration_closed')
 
     def view_config(self):
         return jsonable({k:getattr(self.c,k) for k in ('id','slug','title','status','timezone','applications_open_at','applications_close_at','active_consent_revision_id')} | {
-            'version':self.config['version'],'synthetic':True,'criteria':self.config['criteria'],
+            'version':self.config['version'],'synthetic':self.config['synthetic'],'criteria':self.config['criteria'],
+            'applications_enabled':self.config.get('applications_enabled') is True,
             'allowed_transitions':sorted(TRANSITIONS[self.c.status])})
 
     async def replay(self, key, kind, payload):
@@ -282,14 +321,21 @@ VALUES(:id,:cid,:uid,:kind,:subject,CAST(:before AS jsonb),CAST(:after AS jsonb)
         own=await rows(self.s,'SELECT id,role_code,state,version FROM competition_memberships WHERE competition_id=:cid AND user_id=:uid ORDER BY role_code',cid=self.c.id,uid=self.actor_id)
         participant = next((m for m in own if m['role_code'] == PARTICIPANT), None)
         registration_form = await self.own_registration_form(participant)
-        return {'configuration':self.view_config(),'roles':roles,'memberships':own,
+        configuration = self.view_config()
+        configuration['evaluated_at'] = jsonable((await self.s.execute(select(func.clock_timestamp()))).scalar_one())
+        return {'configuration':configuration,'roles':roles,'memberships':own,
                 'registration_form':registration_form,
                 'can_manage':COMMITTEE in roles,'can_participate':PARTICIPANT in roles,'can_assess':EXPERT in roles,
-                'notice':'Тестовый локальный конкурс. Согласие, критерии и результаты — демонстрационные.'}
+                'notice':'Тестовый локальный конкурс. Согласие, критерии и результаты — демонстрационные.' if self.config['synthetic'] else ''}
 
     async def create(self,payload,key):
-        if getattr(self, '_runtime_profile', None) != 'full-local-v1':
-            fail(409, 'competition.operational_creation_not_qualified')
+        profile=getattr(self, '_runtime_profile', None)
+        if profile not in ('full-local-v1','full-operational-v1'):
+            fail(409, 'competition.workspace_not_enabled')
+        synthetic=profile=='full-local-v1'
+        if not synthetic and self.slug!='distant-teacher':
+            fail(409, 'competition.operational_slug_not_qualified')
+        criteria=CRITERIA if synthetic else OPERATIONAL_CRITERIA
         grant=await rows(self.s,'SELECT reviewer_user_id FROM competition_operator_grants WHERE user_id=:uid AND can_create',uid=self.actor_id)
         global_role=await rows(self.s,'SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=:uid AND ur.organization_id IS NULL AND r.code=:role',uid=self.actor_id,role=COMMITTEE)
         if not grant or not global_role:fail(403,'competition.controlled_operator_grant_required')
@@ -302,12 +348,13 @@ VALUES(:id,:cid,:uid,:kind,:subject,CAST(:before AS jsonb),CAST(:after AS jsonb)
         fields=validate_configuration(payload)
         if self.slug=='distant-teacher':
             result=await initialize_distant_teacher(self.s)
+            if not synthetic and result.get('created') is not True:fail(409,'competition.operational_requires_fresh_workspace')
             self.c=(await self.s.execute(select(Competition).where(Competition.id==result['id']))).scalar_one()
             for k,v in fields.items():setattr(self.c,k,v)
         else:
             self.c=Competition(slug=self.slug,status='draft',**fields);self.s.add(self.c);await self.s.flush()
-        await self.s.execute(text('INSERT INTO competition_workspace_settings(competition_id,version,synthetic,criteria) VALUES(:cid,1,true,CAST(:criteria AS jsonb))'),dict(cid=self.c.id,criteria=json.dumps(CRITERIA)))
-        self.config={'version':1,'synthetic':True,'criteria':CRITERIA,'published_results':None}
+        await self.s.execute(text('INSERT INTO competition_workspace_settings(competition_id,version,synthetic,criteria) VALUES(:cid,1,:synthetic,CAST(:criteria AS jsonb))'),dict(cid=self.c.id,synthetic=synthetic,criteria=json.dumps(criteria)))
+        self.config={'version':1,'synthetic':synthetic,'criteria':criteria,'published_results':None,'applications_enabled':False}
         mid=str(uuid4());reviewer=grant[0]['reviewer_user_id']
         # This explicit maintenance-issued create grant includes advance approval
         # of creator authority. It is not inferred from global admin or caller input.
@@ -332,11 +379,26 @@ VALUES(:id,clock_timestamp(),clock_timestamp(),:cid,:uid,:role,'pending',:uid,cl
         if target!=current and target not in TRANSITIONS[current]:
             fail(409,'competition.invalid_transition')
         fields=validate_configuration(payload)
-        if current!='draft' and any(getattr(self.c,k)!=v for k,v in fields.items()):
+        enabled_before = self.config.get('applications_enabled') is True
+        enabled_after = payload.get('applications_enabled', enabled_before)
+        if type(enabled_after) is not bool:
+            fail(422, 'competition.invalid_intake_switch')
+        if current != 'draft' and any(getattr(self.c,k)!=fields[k] for k in ('title','timezone')):
             fail(409,'competition.settings_frozen_after_open')
-        if target=='registration' and (not fields['applications_open_at'] or not self.c.active_consent_revision_id):
+        if current not in ('draft','registration','review') and (
+            enabled_before != enabled_after or any(getattr(self.c,k)!=v for k,v in fields.items())
+        ):
+            fail(409,'competition.settings_frozen_after_open')
+        if (enabled_after or target in ('registration','review')) and fields['applications_open_at'] is None:
             fail(409,'competition.period_and_consent_required')
-        if target == 'registration' and self.config['synthetic'] is False:
+        needs_open_validation = target in ('registration','review') and (enabled_after or (target=='registration' and target!=current))
+        if self.config['synthetic'] is False and (enabled_after or target in ('registration','review')):
+            # WF-2C15B qualifies draft setup and scoring only. The existing
+            # upload/dispatch pipeline is still local-only. Fail closed.
+            fail(409, 'competition.operational_material_pipeline_not_qualified')
+        if needs_open_validation and (not fields['applications_open_at'] or not self.c.active_consent_revision_id):
+            fail(409,'competition.period_and_consent_required')
+        if needs_open_validation and self.config['synthetic'] is False:
             from app.services import competition_registration as registration
 
             # Validate the consent used during application submission.
@@ -375,10 +437,11 @@ VALUES(:id,clock_timestamp(),clock_timestamp(),:cid,:uid,:role,'pending',:uid,cl
         if current == 'review' and target == 'registration':
             if self.config['published_results'] is not None:
                 fail(409, 'competition.invalid_transition')
-            now = (await self.s.execute(select(func.clock_timestamp()))).scalar_one()
-            if not fields['applications_open_at'] <= now < fields['applications_close_at']:
-                fail(409, 'competition.registration_closed')
         if target=='final':
+            now = (await self.s.execute(select(func.clock_timestamp()))).scalar_one()
+            if (intake_open(enabled_before, current, self.c.applications_open_at, self.c.applications_close_at, now)
+                    or intake_open(enabled_after, current, fields['applications_open_at'], fields['applications_close_at'], now)):
+                fail(409, 'competition.intake_must_be_closed')
             pending=await rows(self.s,"""SELECT a.id FROM competition_applications a WHERE a.competition_id=:cid
 AND (a.status IN ('submitted','under_review') OR (a.status='admitted' AND (NOT EXISTS(SELECT 1 FROM competition_jury_assignments j WHERE j.application_id=a.id)
 OR EXISTS(SELECT 1 FROM competition_jury_assignments j WHERE j.application_id=a.id AND NOT j.finalized)))) LIMIT 1""",cid=self.c.id)
@@ -389,13 +452,27 @@ OR EXISTS(SELECT 1 FROM competition_jury_assignments j WHERE j.application_id=a.
         for k,v in fields.items():setattr(self.c,k,v)
         self.c.status=target
         await self.s.flush()
-        await self.s.execute(text('UPDATE competition_workspace_settings SET version=version+1,updated_at=clock_timestamp() WHERE competition_id=:cid'),{'cid':self.c.id})
+        # Final stages cannot carry an armed intake into later use.
+        if target in ('final','closed','archived'):
+            enabled_after = False
+        await self.s.execute(text('UPDATE competition_workspace_settings SET applications_enabled=:enabled,version=version+1,updated_at=clock_timestamp() WHERE competition_id=:cid'),{'cid':self.c.id,'enabled':enabled_after})
+        self.config['applications_enabled'] = enabled_after
         self.config['version']+=1
         response=self.view_config()
         return await self.event(key,'configuration',payload,response,before=before,after=response)
 
     async def request_membership(self,role,key):
         if role != PARTICIPANT:fail(403,'membership.staff_self_request_forbidden')
+        return await self._request_pending_membership(role,key)
+
+    async def request_expert_registration(self,key):
+        # Not a public membership endpoint. Registration service only.
+        if self.slug != 'distant-teacher' or not key.startswith('registration-intent-'):
+            fail(403,'membership.staff_self_request_forbidden')
+        return await self._request_pending_membership(EXPERT,key)
+
+    async def _request_pending_membership(self,role,key):
+        if role not in (PARTICIPANT, EXPERT):fail(403,'membership.staff_self_request_forbidden')
         payload={'role':role};old=await self.replay(key,'membership_request',payload)
         if old is not None:return old
         await self.registration()
@@ -486,7 +563,7 @@ ON CONFLICT (user_id,role_id) WHERE organization_id IS NULL DO NOTHING'''),
           AND r.competition_id = m.competition_id
           AND r.user_id = m.user_id
           AND r.status = 'submitted'
-          AND m.role_code = 'competition_participant'
+          AND r.requested_role = m.role_code
     ) AS has_registration_form
 FROM competition_memberships m JOIN users u ON u.id=m.user_id WHERE m.competition_id=:cid ORDER BY m.requested_at,m.id LIMIT 200''',cid=self.c.id)
 
@@ -758,7 +835,7 @@ FROM competition_memberships m JOIN users u ON u.id=m.user_id WHERE m.competitio
         if (
             state == "approved"
             and self.slug == "distant-teacher"
-            and member["role_code"] == "competition_participant"
+            and member["role_code"] in (PARTICIPANT, EXPERT)
         ):
             review = await self.registration_review_checks(
                 mid, member["user_id"]
@@ -766,7 +843,11 @@ FROM competition_memberships m JOIN users u ON u.id=m.user_id WHERE m.competitio
 
             # Preserve pre-existing memberships without a form.
             # A linked but incomplete or invalid form must fail closed.
-            if (self.config["synthetic"] is False or review["has_form"]) and not (
+            if (
+                member["role_code"] == EXPERT
+                or self.config["synthetic"] is False
+                or review["has_form"]
+            ) and not (
                 review["has_form"]
                 and
                 review["email_verified"]
@@ -860,7 +941,7 @@ ON CONFLICT (user_id,role_id) WHERE organization_id IS NULL DO NOTHING'''),dict(
         await self.require(PARTICIPANT);r,_=await self.revision()
         accepted=await rows(self.s,'''SELECT 1 FROM competition_application_consents a JOIN competition_applications p ON p.id=a.application_id
 WHERE p.competition_id=:cid AND p.user_id=:uid AND a.revision_id=:rid AND a.actor_user_id=:uid AND a.consent_text_sha256=:sha''',cid=self.c.id,uid=self.actor_id,rid=r.id,sha=r.content_sha256)
-        return {'revision_id':r.id,'version':r.version,'content':r.content.decode(),'sha256':r.content_sha256,'synthetic':True,'accepted':bool(accepted)}
+        return {'revision_id':r.id,'version':r.version,'content':r.content.decode(),'sha256':r.content_sha256,'synthetic':self.config['synthetic'],'accepted':bool(accepted)}
 
     async def accept_consent(self,payload,key):
         app=await self.own_application()
@@ -918,6 +999,7 @@ WHERE m.application_id=:aid AND m.competition_id=:cid ORDER BY m.slot_key''',aid
         return path
 
     async def upload(self,filename,slot,expected,body,key):
+        if self.config['synthetic'] is not True:fail(409,'competition.demo_upload_forbidden')
         app=await self.own_application()
         if not app:fail(404,'application.not_found')
         payload={'filename':filename,'slot':slot,'expected_version':expected,'sha256':hashlib.sha256(body).hexdigest()}
@@ -968,10 +1050,8 @@ WHERE m.application_id=:aid AND m.competition_id=:cid ORDER BY m.slot_key''',aid
         v=(await self.s.execute(select(CompetitionMaterialVersion).where(CompetitionMaterialVersion.id==version_id,CompetitionMaterialVersion.competition_id==self.c.id))).scalar_one_or_none()
         if not v or v.technical_status!='ready':fail(404,'material.not_found')
         app=await self.s.get(CompetitionApplication,v.application_id)
-        allowed=(app.user_id==self.actor_id and await self.has(PARTICIPANT)) or await self.has(COMMITTEE)
-        if not allowed and await self.has(EXPERT):
-            allowed=bool(await rows(self.s,'SELECT id FROM competition_jury_assignments WHERE application_id=:aid AND competition_id=:cid AND expert_user_id=:uid',aid=app.id,cid=self.c.id,uid=self.actor_id))
-        if not allowed:fail(404,'material.not_found')
+        if not app or app.competition_id!=self.c.id:fail(404,'material.not_found')
+        await self.require_material_version(v)
         path=self.material_path(v.storage_key,app.id)
         if not path.is_file():fail(503,'material.content_unavailable')
         body=path.read_bytes()
@@ -982,14 +1062,30 @@ WHERE m.application_id=:aid AND m.competition_id=:cid ORDER BY m.slot_key''',aid
         material=await self.s.get(CompetitionMaterial,mid)
         if not material or material.competition_id!=self.c.id:fail(404,'material.not_found')
         app=await self.s.get(CompetitionApplication,material.application_id)
+        if not app or app.competition_id!=self.c.id:fail(404,'material.not_found')
         own=app.user_id==self.actor_id and await self.has(PARTICIPANT)
         staff=await self.has(COMMITTEE)
-        expert=await self.has(EXPERT) and bool(await rows(self.s,'SELECT id FROM competition_jury_assignments WHERE application_id=:aid AND competition_id=:cid AND expert_user_id=:uid',aid=app.id,cid=self.c.id,uid=self.actor_id))
-        if not (own or staff or expert):fail(404,'material.not_found')
-        return await rows(self.s,'''SELECT v.id,v.version_number,v.original_filename,v.size_bytes,v.sha256,v.technical_status,v.created_at,(v.validation_result->'preview'->>'page_count') AS page_count
+        if own or staff:
+            return await rows(self.s,'''SELECT v.id,v.version_number,v.original_filename,v.size_bytes,v.sha256,v.technical_status,v.created_at,(v.validation_result->'preview'->>'page_count') AS page_count
 FROM competition_material_versions v WHERE v.material_id=:mid AND v.application_id=:aid AND v.competition_id=:cid ORDER BY version_number''',mid=mid,aid=app.id,cid=self.c.id)
+        if not await self.expert_assigned(app):fail(404,'material.not_found')
+        sealed,visible=await self.expert_submitted_materials(app)
+        matches=[dict(id=v['version_id'], version_number=v['version_number'],
+            original_filename=v['original_filename'], size_bytes=v['size_bytes'],
+            sha256=v['sha256'],technical_status='ready',created_at=v['created_at'],
+            page_count=v['page_count']) for v in visible if v['id']==mid]
+        if not sealed or not matches:fail(404,'material.not_found')
+        return matches
+
+    async def require_material_version(self,version):
+        if version.competition_id!=self.c.id or version.technical_status!='ready':
+            fail(404,'material.not_found')
+        allowed=await self.material_versions(version.material_id)
+        if not any(row['id']==version.id for row in allowed):
+            fail(404,'material.not_found')
 
     async def submit(self,expected,key):
+        if self.config['synthetic'] is not True:fail(409,'competition.demo_submission_forbidden')
         app=await self.own_application()
         if not app:fail(404,'application.not_found')
         payload={'expected_version':expected};old=await self.replay(key,'submission',payload)
@@ -1067,23 +1163,217 @@ FROM competition_material_versions v WHERE v.material_id=:mid AND v.application_
 
     async def applications(self,query='',status=None):
         await self.require(COMMITTEE)
-        return await rows(self.s,'''SELECT a.id,a.user_id,a.status,a.version,a.position,a.organization_name,a.municipality,u.full_name,u.email
-FROM competition_applications a JOIN users u ON u.id=a.user_id WHERE a.competition_id=:cid
-AND (CAST(:status AS text) IS NULL OR a.status=:status) AND (u.full_name ILIKE :q OR u.email ILIKE :q OR a.organization_name ILIKE :q)
-ORDER BY a.created_at,a.id LIMIT 200''',cid=self.c.id,status=status,q='%'+query+'%')
+        return jsonable(await rows(self.s,'''SELECT a.id,a.user_id,a.status,a.version,a.position,a.organization_name,a.municipality,COALESCE(NULLIF(btrim(a.full_name_snapshot),''),reg.full_name,NULLIF(btrim(u.full_name),''),'Участник') AS full_name,u.email,a.submitted_at,
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('expert_user_id',j.expert_user_id,'full_name',COALESCE(NULLIF(e.full_name,''),'Эксперт'),'finalized',j.finalized,
+ 'in_progress',NOT j.finalized AND (j.version>1 OR COALESCE(j.scores,'{}'::jsonb)<>'{}'::jsonb OR NULLIF(btrim(j.comment),'') IS NOT NULL),
+ 'assessment',CASE WHEN j.finalized THEN jsonb_build_object('criteria',j.criteria,'scores',j.scores,'comment',COALESCE(j.comment,'')) ELSE NULL END) ORDER BY e.full_name,j.expert_user_id)
+ FROM competition_jury_assignments j JOIN users e ON e.id=j.expert_user_id
+ WHERE j.competition_id=a.competition_id AND j.application_id=a.id),'[]'::jsonb) AS assigned_experts
+FROM competition_applications a JOIN users u ON u.id=a.user_id
+LEFT JOIN LATERAL (
+ SELECT CASE WHEN count(*)=1 AND bool_and(m.role_code='competition_participant'
+  AND r.submitted_at IS NOT NULL AND r.accepted_at IS NOT NULL
+  AND NULLIF(btrim(r.last_name),'') IS NOT NULL AND NULLIF(btrim(r.first_name),'') IS NOT NULL)
+ THEN max(concat_ws(' ',NULLIF(btrim(r.last_name),''),NULLIF(btrim(r.first_name),''),NULLIF(btrim(r.middle_name),''))) END AS full_name
+ FROM competition_registration_intents r
+ LEFT JOIN competition_memberships m ON m.id=r.membership_id AND m.competition_id=r.competition_id AND m.user_id=r.user_id
+ WHERE a.status='draft' AND r.competition_id=a.competition_id AND r.user_id=a.user_id AND r.status='submitted'
+) reg ON true
+WHERE a.competition_id=:cid
+AND (CAST(:status AS text) IS NULL OR a.status=:status) AND (COALESCE(NULLIF(btrim(a.full_name_snapshot),''),reg.full_name,NULLIF(btrim(u.full_name),''),'Участник') ILIKE :q OR u.full_name ILIKE :q OR u.email ILIKE :q OR a.organization_name ILIKE :q)
+ORDER BY CASE WHEN a.status IN ('submitted','under_review') THEN 0 WHEN a.status='admitted' THEN 1 WHEN a.status='rejected' THEN 2 ELSE 3 END,a.created_at,a.id LIMIT 200''',cid=self.c.id,status=status,q='%'+query+'%'))
 
-    async def application_detail(self,aid):
+    async def expert_assigned(self, app):
+        if not app or app.competition_id != self.c.id or app.status != 'admitted':
+            return False
+        return await self.has(EXPERT) and bool(await rows(
+            self.s, """SELECT id FROM competition_jury_assignments
+WHERE competition_id=:cid AND application_id=:aid AND expert_user_id=:uid
+AND applicant_user_id=:owner""", cid=self.c.id, aid=app.id,
+            uid=self.actor_id, owner=app.user_id))
+
+    async def expert_submitted_materials(self, app):
+        # The caller has already checked the assignment. Never follow current_version_id.
+        from app.services import competition_package_policy as policy
+        from app.services.competition_package_finalization import expert_slot_visible, logical_slot
+        sealed = await rows(self.s, """SELECT id FROM competition_application_events
+WHERE application_id=:aid AND actor_user_id=:owner
+AND event_type='application_submitted' AND material_snapshot_state='sealed'
+AND material_snapshot_sealed_at IS NOT NULL""", aid=app.id, owner=app.user_id)
+        if len(sealed) != 1:
+            return False, []
+        versions = await rows(self.s, """SELECT m.id,m.slot_key,m.material_type,
+v.id AS version_id,v.version_number,v.original_filename,v.size_bytes,v.sha256,
+v.detected_content_type,v.created_at,v.validation_result
+FROM competition_submission_materials sm
+JOIN competition_materials m ON m.id=sm.material_id
+AND m.application_id=sm.application_id
+JOIN competition_material_versions v ON v.id=sm.material_version_id
+AND v.material_id=m.id AND v.application_id=sm.application_id
+AND v.competition_id=m.competition_id
+WHERE sm.submission_event_id=:event AND sm.application_id=:aid
+AND sm.submission_event_type='application_submitted' AND sm.version_status='ready'
+AND m.competition_id=:cid AND v.technical_status='ready'
+ORDER BY m.slot_key,m.id""", event=sealed[0]['id'], aid=app.id, cid=self.c.id)
+        visible = []
+        for v in versions:
+            validation = v.get('validation_result')
+            if not isinstance(validation, dict):
+                continue
+            if (v['material_type'] == policy.MATERIAL_TYPE
+                    and validation.get('policy') == policy.POLICY_ID
+                    and expert_slot_visible(v['slot_key'], v['material_type'])):
+                slot = logical_slot(v['slot_key'])
+                preview = validation.get('preview')
+                page_count = preview.get('page_count') if isinstance(preview, dict) else None
+                if type(page_count) is not int or page_count < 1:
+                    page_count = None
+                legacy = False
+            elif (self.config.get('synthetic') is True
+                    and v['material_type'] == 'demonstration'
+                    and validation.get('policy') == 'local-demo-utf8-text-v1'
+                    and v['detected_content_type'] == 'text/plain'):
+                # Preserve the earlier local-only synthetic text fixture; no real package slots.
+                slot, page_count, legacy = 'demonstration', None, True
+            else:
+                continue
+            visible.append(dict(id=v['id'], slot=slot, version_id=v['version_id'],
+                version_number=v['version_number'], original_filename=v['original_filename'],
+                size_bytes=v['size_bytes'], sha256=v['sha256'],
+                detected_content_type=v['detected_content_type'], created_at=v['created_at'],
+                page_count=page_count, legacy=legacy))
+        return True, visible
+
+    async def expert_submitted_links(self, app):
+        # Only the sealed submission receipt, never the participant's current editable profile.
+        records = await rows(self.s, """SELECT response FROM competition_workflow_events
+WHERE competition_id=:cid AND actor_user_id=:owner AND subject_id=:aid
+AND kind='submission' LIMIT 2""", cid=self.c.id, owner=app.user_id, aid=app.id)
+        if len(records) != 1:
+            return {}
+        response = records[0]['response']
+        if not isinstance(response, dict) or response.get('id') != app.id:
+            return {}
+        snapshot = response.get('package_snapshot')
+        details = snapshot.get('details') if isinstance(snapshot, dict) else None
+        value = details.get('value') if isinstance(details, dict) else None
+        if not isinstance(value, dict):
+            return {}
+        links = value.get('links')
+        if not isinstance(links, dict):
+            links = {}
+        # Exclude profile sections and contact data. The contest material itself may
+        # contain author information; this is not a claim of anonymous review.
+        def safe_url(raw):
+            if (not isinstance(raw, str) or not raw or len(raw)>2000 or '\\' in raw
+                    or any(ch.isspace() or ord(ch)<32 or ord(ch)==127 for ch in raw)):
+                return None
+            try:
+                url = urlsplit(raw)
+                if url.scheme in ('http','https') and url.hostname and not url.username and not url.password:
+                    return raw
+            except ValueError:
+                pass
+            return None
+        result = {}
+        for key in ('video_organization_url', 'video_vk_url'):
+            link = safe_url(links.get(key))
+            if link:
+                result[key] = link
+        exercise = safe_url(value.get('exercise_url'))
+        if exercise:
+            result['exercise_url'] = exercise
+        return result
+
+    async def committee_package_detail(self, app):
+        await self.require(COMMITTEE)
+        from app.services import competition_package_policy as policy
+        sealed = False
+        profile, links = None, {}
+        if app.status == 'draft':
+            source = await rows(self.s, """SELECT m.id,m.slot_key,m.material_type,m.version,
+v.id AS version_id,v.version_number,v.original_filename,v.size_bytes,v.sha256,
+v.detected_content_type,v.created_at,v.validation_result
+FROM competition_materials m JOIN competition_material_versions v ON v.id=m.current_version_id
+AND v.material_id=m.id AND v.application_id=m.application_id AND v.competition_id=m.competition_id
+WHERE m.application_id=:aid AND m.competition_id=:cid AND v.technical_status='ready'
+ORDER BY m.slot_key,m.id""",aid=app.id,cid=self.c.id)
+        else:
+            events = await rows(self.s, """SELECT id FROM competition_application_events
+WHERE application_id=:aid AND actor_user_id=:owner
+AND event_type='application_submitted' AND material_snapshot_state='sealed'
+AND material_snapshot_sealed_at IS NOT NULL""",aid=app.id,owner=app.user_id)
+            source = []
+            if len(events)==1:
+                sealed = True
+                source = await rows(self.s, """SELECT m.id,m.slot_key,m.material_type,m.version,
+v.id AS version_id,v.version_number,v.original_filename,v.size_bytes,v.sha256,
+v.detected_content_type,v.created_at,v.validation_result
+FROM competition_submission_materials sm
+JOIN competition_materials m ON m.id=sm.material_id AND m.application_id=sm.application_id
+JOIN competition_material_versions v ON v.id=sm.material_version_id
+AND v.material_id=m.id AND v.application_id=sm.application_id AND v.competition_id=m.competition_id
+WHERE sm.submission_event_id=:event AND sm.application_id=:aid
+AND sm.submission_event_type='application_submitted' AND sm.version_status='ready'
+AND m.competition_id=:cid AND v.technical_status='ready' ORDER BY m.slot_key,m.id""",
+                    event=events[0]['id'],aid=app.id,cid=self.c.id)
+                receipts = await rows(self.s, """SELECT response FROM competition_workflow_events
+WHERE competition_id=:cid AND actor_user_id=:owner AND subject_id=:aid
+AND kind='submission' LIMIT 2""",cid=self.c.id,owner=app.user_id,aid=app.id)
+                receipt = receipts[0]['response'] if len(receipts)==1 else None
+                snapshot = receipt.get('package_snapshot') if isinstance(receipt,dict) and receipt.get('id')==app.id else None
+                saved = snapshot.get('materials') if isinstance(snapshot,dict) else None
+                if (isinstance(saved,list) and all(isinstance(item,dict) and isinstance(item.get('version_id'),str) for item in saved)
+                    and len(saved)==len(source) and {item['version_id'] for item in saved}=={v['version_id'] for v in source}):
+                    details = snapshot.get('details')
+                    value = details.get('value') if isinstance(details,dict) else None
+                    sections = value.get('sections') if isinstance(value,dict) else None
+                    if isinstance(sections,dict):
+                        profile = {k:v for k,v in sections.items() if k in ('general','employment','education','social_activity','publication','contacts')
+                            and isinstance(v,str) and len(v)<=4000 and v.strip()}
+                    links = await self.expert_submitted_links(app)
+        materials = []
+        for v in source:
+            validation = v.get('validation_result')
+            package = v['material_type']==policy.MATERIAL_TYPE and isinstance(validation,dict) and validation.get('policy')==policy.POLICY_ID
+            slot = v['slot_key'].removeprefix('package_v1_') if package and v['slot_key'].startswith('package_v1_') else 'demonstration'
+            preview = validation.get('preview') if package else None
+            count = preview.get('page_count') if isinstance(preview,dict) else None
+            if type(count) is not int or count<1 or (isinstance(preview,dict) and preview.get('version_id')!=v['version_id']):
+                count = None
+            materials.append({**{k:v[k] for k in ('id','slot_key','version','version_id','version_number','original_filename','size_bytes','sha256','detected_content_type','created_at')},
+                'version':v['version_number'] if sealed else v['version'],'slot':slot,'current_version_id':v['version_id'],'page_count':count,'legacy':not package})
+        name_rows = await rows(self.s, """SELECT COALESCE(NULLIF(btrim(a.full_name_snapshot),''),reg.full_name,NULLIF(btrim(u.full_name),''),'Участник') AS full_name
+FROM competition_applications a JOIN users u ON u.id=a.user_id
+LEFT JOIN LATERAL (
+ SELECT CASE WHEN count(*)=1 AND bool_and(m.role_code='competition_participant'
+  AND r.submitted_at IS NOT NULL AND r.accepted_at IS NOT NULL
+  AND NULLIF(btrim(r.last_name),'') IS NOT NULL AND NULLIF(btrim(r.first_name),'') IS NOT NULL)
+ THEN max(concat_ws(' ',NULLIF(btrim(r.last_name),''),NULLIF(btrim(r.first_name),''),NULLIF(btrim(r.middle_name),''))) END AS full_name
+ FROM competition_registration_intents r
+ LEFT JOIN competition_memberships m ON m.id=r.membership_id AND m.competition_id=r.competition_id AND m.user_id=r.user_id
+ WHERE a.status='draft' AND r.competition_id=a.competition_id AND r.user_id=a.user_id AND r.status='submitted'
+) reg ON true
+WHERE a.id=:aid AND a.competition_id=:cid""",aid=app.id,cid=self.c.id)
+        name = name_rows[0]['full_name'] if len(name_rows)==1 else None
+        return jsonable({'application':{**self.app_view(app),'full_name':name},'materials':materials,
+            'sealed':sealed,'profile':profile,'links':links})
+
+    async def application_detail(self,aid,*,expert_view=False):
         app=(await self.s.execute(select(CompetitionApplication).where(CompetitionApplication.id==aid,CompetitionApplication.competition_id==self.c.id))).scalar_one_or_none()
         if not app:fail(404,'application.not_found')
-        committee=await self.has(COMMITTEE)
-        assigned=await self.has(EXPERT) and bool(await rows(self.s,'SELECT id FROM competition_jury_assignments WHERE competition_id=:cid AND application_id=:aid AND expert_user_id=:uid',cid=self.c.id,aid=aid,uid=self.actor_id))
-        if not committee and not assigned:fail(404,'application.not_found')
-        return {'application':self.app_view(app),'materials':await self.material_list(app)}
+        if not expert_view and await self.has(COMMITTEE):
+            return await self.committee_package_detail(app)
+        if not await self.expert_assigned(app):fail(404,'application.not_found')
+        sealed,materials=await self.expert_submitted_materials(app)
+        links=await self.expert_submitted_links(app) if sealed else {}
+        return jsonable({'application':{'id':app.id,'status':app.status,'submitted_at':app.submitted_at},
+            'materials':materials,'links':links,'sealed':sealed,'expert_view':True})
 
     async def review_application(self,aid,payload,key):
         await self.require(COMMITTEE);old=await self.replay(key,'application_review',{'id':aid,**payload})
         if old is not None:return old
-        if self.c.status!='review':fail(409,'competition.review_stage_required')
+        if self.c.status not in ('registration','review'):fail(409,'competition.review_stage_required')
         app=(await self.s.execute(select(CompetitionApplication).where(CompetitionApplication.id==aid,CompetitionApplication.competition_id==self.c.id).with_for_update())).scalar_one_or_none()
         if not app:fail(404,'application.not_found')
         if app.user_id==self.actor_id:fail(403,'application.self_review_forbidden')
@@ -1097,10 +1387,12 @@ ORDER BY a.created_at,a.id LIMIT 200''',cid=self.c.id,status=status,q='%'+query+
     async def assign(self,aid,expert_id,key):
         await self.require(COMMITTEE);payload={'application_id':aid,'expert_id':expert_id};old=await self.replay(key,'jury_assignment',payload)
         if old is not None:return old
-        if self.c.status!='review' or not await self.has(EXPERT,expert_id):fail(409,'jury.active_expert_and_review_required')
+        if self.c.status not in ('registration','review') or not await self.has(EXPERT,expert_id):fail(409,'jury.active_expert_and_review_required')
         app=(await self.s.execute(select(CompetitionApplication).where(CompetitionApplication.id==aid,CompetitionApplication.competition_id==self.c.id))).scalar_one_or_none()
         if not app or app.status!='admitted':fail(409,'jury.admitted_application_required')
         if app.user_id==expert_id:fail(403,'jury.self_assessment_forbidden')
+        if await rows(self.s,'SELECT id FROM competition_jury_assignments WHERE competition_id=:cid AND application_id=:aid AND expert_user_id=:uid',cid=self.c.id,aid=aid,uid=expert_id):
+            fail(409,'jury.assignment_exists')
         jid=str(uuid4())
         await self.s.execute(text('''INSERT INTO competition_jury_assignments(id,competition_id,application_id,applicant_user_id,expert_user_id,assigned_by_user_id,criteria)
 VALUES(:id,:cid,:aid,:applicant,:expert,:actor,CAST(:criteria AS jsonb))'''),dict(id=jid,cid=self.c.id,aid=aid,applicant=app.user_id,expert=expert_id,actor=self.actor_id,criteria=json.dumps(self.config['criteria'])))
@@ -1108,48 +1400,156 @@ VALUES(:id,:cid,:aid,:applicant,:expert,:actor,CAST(:criteria AS jsonb))'''),dic
 
     async def assignments(self):
         await self.require(EXPERT)
-        return await rows(self.s,'SELECT id,application_id,criteria,scores,comment,version,finalized FROM competition_jury_assignments WHERE competition_id=:cid AND expert_user_id=:uid ORDER BY id',cid=self.c.id,uid=self.actor_id)
+        # Reveal only the participant name of a work this expert may access.
+        # Keep every existing assignment and its score snapshot unchanged.
+        return await rows(self.s,'''SELECT j.id,j.application_id,j.criteria,j.scores,j.comment,j.version,j.finalized,
+ COALESCE(NULLIF(btrim(a.full_name_snapshot),''),NULLIF(btrim(u.full_name),'')) AS participant_full_name
+FROM competition_jury_assignments j
+LEFT JOIN competition_applications a ON a.id=j.application_id AND a.competition_id=j.competition_id
+ AND a.user_id=j.applicant_user_id AND a.status='admitted'
+LEFT JOIN users u ON u.id=a.user_id
+WHERE j.competition_id=:cid AND j.expert_user_id=:uid ORDER BY j.id''',cid=self.c.id,uid=self.actor_id)
 
     async def score(self,jid,payload,key):
         await self.require(EXPERT);old=await self.replay(key,'jury_score',{'id':jid,**payload})
         if old is not None:return old
-        if self.c.status!='review':fail(409,'jury.review_stage_required')
+        if self.c.status not in ('registration','review'):fail(409,'jury.review_stage_required')
         found=await rows(self.s,'SELECT * FROM competition_jury_assignments WHERE id=:id AND competition_id=:cid AND expert_user_id=:uid FOR UPDATE',id=jid,cid=self.c.id,uid=self.actor_id)
         if not found:fail(404,'jury.assignment_not_found')
         j=found[0]
+        if self.config['synthetic'] is False and (self.config['criteria']!=OPERATIONAL_CRITERIA or j['criteria']!=OPERATIONAL_CRITERIA):fail(409,'jury.operational_criteria_mismatch')
         if j['finalized'] or j['version']!=payload['expected_version']:fail(409,'jury.version_or_finalized_conflict')
         scores=payload['scores'];criteria={c['code']:c['max'] for c in j['criteria']}
-        if set(scores)!=set(criteria) or any(type(v) is not int or not 0<=v<=criteria[k] for k,v in scores.items()):fail(422,'jury.score_range')
+        if not set(scores).issubset(criteria) or any(type(v) is not int or not 0<=v<=criteria[k] for k,v in scores.items()):fail(422,'jury.score_range')
+        if payload['finalized'] and (not criteria or set(scores)!=set(criteria)):fail(422,'jury.score_range')
         await self.s.execute(text('UPDATE competition_jury_assignments SET scores=CAST(:scores AS jsonb),comment=:comment,finalized=:finalized,version=version+1,updated_at=clock_timestamp() WHERE id=:id'),dict(scores=json.dumps(scores),comment=payload.get('comment',''),finalized=payload['finalized'],id=jid))
         response={'id':jid,'scores':scores,'finalized':payload['finalized'],'version':j['version']+1}
         return await self.event(key,'jury_score',{'id':jid,**payload},response,subject=jid,after=response)
 
-    async def calculate_results(self):
-        await self.require(COMMITTEE)
-        if self.config['synthetic'] is not True:
-            fail(409, 'competition.operational_results_not_qualified')
-        if self.c.status not in ('final','closed','archived'):fail(409,'results.final_stage_required')
-        apps=await rows(self.s,"SELECT id FROM competition_applications WHERE competition_id=:cid AND status='admitted' ORDER BY id",cid=self.c.id)
-        scores=[]
-        for app in apps:
-            assignments=await rows(self.s,'SELECT scores,finalized FROM competition_jury_assignments WHERE application_id=:aid AND competition_id=:cid',aid=app['id'],cid=self.c.id)
-            if not assignments or any(not j['finalized'] for j in assignments):fail(409,'results.assessment_incomplete')
-            score=(sum(Decimal(sum(j['scores'].values())) for j in assignments)/len(assignments)).quantize(Decimal('.01'),rounding=ROUND_HALF_UP)
-            scores.append({'application_id':app['id'],'work_code':'work-'+hashlib.sha256(app['id'].encode()).hexdigest()[:12],'score':str(score)})
+    @staticmethod
+    def _result_assessment_totals(assignments, expected_criteria=None):
+        """Use sealed criteria snapshots; never interpret an absent score as zero."""
+        totals=[];maximums=[]
+        for j in assignments:
+            if j['finalized'] is not True:
+                return None
+            criteria=j['criteria'];scores=j['scores']
+            if expected_criteria is not None and criteria!=expected_criteria:return None
+            if not isinstance(criteria,list) or not criteria or not isinstance(scores,dict):
+                return None
+            limits={}
+            for c in criteria:
+                if (not isinstance(c,dict) or not isinstance(c.get('code'),str) or not c['code']
+                        or c['code'] in limits or type(c.get('max')) is not int or c['max']<0):
+                    return None
+                limits[c['code']]=c['max']
+            if set(scores)!=set(limits) or any(type(v) is not int or not 0<=v<=limits[k] for k,v in scores.items()):
+                return None
+            totals.append(Decimal(sum(scores.values())));maximums.append(sum(limits.values()))
+        if not totals:return None
+        # Same approved arithmetic for both distinct profiles; no scale conversion.
+        score=(sum(totals)/len(totals)).quantize(Decimal('.01'),rounding=ROUND_HALF_UP)
+        return str(score),maximums[0] if all(m==maximums[0] for m in maximums) else None
+
+    @staticmethod
+    def _rank_result_rows(scores):
         scores.sort(key=lambda x:(-Decimal(x['score']),x['application_id']))
         previous=None;rank=0
         for row in scores:
             if row['score']!=previous:rank+=1
             previous=row['score'];row['rank']=rank
-        return {'method':'local-demo-mean-v1','synthetic':True,'notice':'ТЕСТОВЫЕ РЕЗУЛЬТАТЫ — не официальный итог конкурса','rows':scores}
+        return scores
+
+    async def committee_results_progress(self):
+        await self.require(COMMITTEE)
+        synthetic=self.config['synthetic']
+        method=result_method(synthetic)
+        if not synthetic and self.config['criteria']!=OPERATIONAL_CRITERIA:
+            fail(409,'results.operational_criteria_mismatch')
+        # The existing publication gate treats submitted/under_review as pending.
+        status_rows=await rows(self.s,"SELECT status,count(*) AS count FROM competition_applications WHERE competition_id=:cid GROUP BY status",cid=self.c.id)
+        statuses={r['status']:r['count'] for r in status_rows}
+        apps=await rows(self.s,"""SELECT a.id,COALESCE(NULLIF(btrim(a.full_name_snapshot),''),NULLIF(btrim(u.full_name),''),'Участник') AS full_name,a.organization_name FROM competition_applications a
+JOIN users u ON u.id=a.user_id WHERE a.competition_id=:cid AND a.status='admitted' ORDER BY a.id""",cid=self.c.id)
+        assignments=await rows(self.s,"""SELECT j.application_id,j.criteria,CASE WHEN j.finalized THEN j.scores ELSE NULL END AS scores,j.finalized
+FROM competition_jury_assignments j JOIN competition_applications a ON a.id=j.application_id AND a.competition_id=j.competition_id
+WHERE j.competition_id=:cid AND a.status='admitted' ORDER BY j.application_id,j.id""",cid=self.c.id)
+        grouped={}
+        for j in assignments:grouped.setdefault(j['application_id'],[]).append(j)
+        summary={'admitted':len(apps),'ready':0,'unassigned':0,'incomplete':0,'invalid':0,
+                 'pending_review':statuses.get('submitted',0)+statuses.get('under_review',0),'drafts':statuses.get('draft',0)}
+        ready=[];waiting=[];by_id={}
+        for app in apps:
+            js=grouped.get(app['id'],[])
+            finalized=sum(j['finalized'] is True for j in js)
+            row={'application_id':app['id'],'work_code':'work-'+hashlib.sha256(app['id'].encode()).hexdigest()[:12],
+                 'full_name':app['full_name'],'organization_name':app['organization_name'],
+                 'assigned':len(js),'finalized':finalized,'rank':None,'score':None,'maximum':None}
+            if not js:state='unassigned'
+            elif finalized!=len(js):state='incomplete'
+            else:
+                value=self._result_assessment_totals(js, None if synthetic else OPERATIONAL_CRITERIA)
+                if value is None:state='invalid'
+                else:
+                    state='ready';row['score'],row['maximum']=value
+            row['state']=state;summary[state]+=1;by_id[app['id']]=row
+            (ready if state=='ready' else waiting).append(row)
+        snapshot=self.config['published_results']
+        if snapshot is not None:
+            # Publication is immutable: display its saved scores and places, not a recalculation.
+            if not synthetic:validate_result_snapshot(snapshot,synthetic)
+            if not isinstance(snapshot,dict) or snapshot.get('method')!=method or not isinstance(snapshot.get('rows'),list):
+                fail(409,'results.invalid_published_snapshot')
+            published_rows=[];seen=set()
+            for item in snapshot['rows']:
+                if (not isinstance(item,dict) or item.get('application_id') not in by_id
+                        or item['application_id'] in seen or item.get('work_code')!=by_id[item['application_id']]['work_code']
+                        or not isinstance(item.get('score'),str) or not re.fullmatch(r'[0-9]+[.][0-9]{2}',item['score'])
+                        or type(item.get('rank')) is not int or item['rank']<1):
+                    fail(409,'results.invalid_published_snapshot')
+                seen.add(item['application_id'])
+                published_rows.append({**by_id[item['application_id']],'score':item['score'],'rank':item['rank'],'state':'published',**({'maximum':30} if not synthetic else {})})
+            if seen!=set(by_id):fail(409,'results.invalid_published_snapshot')
+            table=published_rows
+        else:table=self._rank_result_rows(ready)+waiting
+        return {'method':method,'synthetic':synthetic,'kind':'committee-progress',
+                'stage':self.c.status,'published':snapshot is not None,'summary':summary,
+                'can_publish':self.c.status=='final' and snapshot is None and summary['ready']>0
+                    and summary['ready']==summary['admitted'] and summary['pending_review']==0
+                    and (synthetic or self.config['applications_enabled'] is False),
+                'rows':table}
+
+    async def calculate_results(self):
+        await self.require(COMMITTEE)
+        synthetic=self.config['synthetic']
+        method=result_method(synthetic)
+        if not synthetic and self.config['criteria']!=OPERATIONAL_CRITERIA:
+            fail(409,'results.operational_criteria_mismatch')
+        if self.c.status not in ('final','closed','archived'):fail(409,'results.final_stage_required')
+        apps=await rows(self.s,"SELECT id FROM competition_applications WHERE competition_id=:cid AND status='admitted' ORDER BY id",cid=self.c.id)
+        scores=[]
+        for app in apps:
+            assignments=await rows(self.s,'SELECT criteria,scores,finalized FROM competition_jury_assignments WHERE application_id=:aid AND competition_id=:cid',aid=app['id'],cid=self.c.id)
+            if not assignments or any(not j['finalized'] for j in assignments):fail(409,'results.assessment_incomplete')
+            value=self._result_assessment_totals(assignments, None if synthetic else OPERATIONAL_CRITERIA)
+            if value is None:fail(409,'results.invalid_assessment')
+            score,_=value
+            scores.append({'application_id':app['id'],'work_code':'work-'+hashlib.sha256(app['id'].encode()).hexdigest()[:12],'score':str(score)})
+        self._rank_result_rows(scores)
+        return {'method':method,'synthetic':synthetic,'notice':'ТЕСТОВЫЕ РЕЗУЛЬТАТЫ — не официальный итог конкурса' if synthetic else '', 'rows':scores}
 
     async def publish(self,key):
         await self.require(COMMITTEE)
-        if self.config['synthetic'] is not True:
-            fail(409, 'competition.operational_results_not_qualified')
+        synthetic=self.config['synthetic']
+        method=result_method(synthetic)
+        if not synthetic and self.config['criteria']!=OPERATIONAL_CRITERIA:
+            fail(409,'results.operational_criteria_mismatch')
         old=await self.replay(key,'publish_results',{})
         if old is not None:return old
         if self.c.status!='final' or self.config['published_results'] is not None:fail(409,'results.already_published_or_wrong_stage')
+        if not synthetic:
+            progress=await self.committee_results_progress()
+            if not progress['can_publish']:fail(409,'results.publication_not_ready')
         result=await self.calculate_results()
         if not result['rows']:fail(409,'results.no_admitted_applications')
         await self.s.execute(text('UPDATE competition_workspace_settings SET published_results=CAST(:result AS jsonb),version=version+1,updated_at=clock_timestamp() WHERE competition_id=:cid'),dict(result=json.dumps(result),cid=self.c.id))
@@ -1159,6 +1559,7 @@ VALUES(:id,:cid,:aid,:applicant,:expert,:actor,CAST(:criteria AS jsonb))'''),dic
     async def own_result(self):
         app=await self.own_application()
         result=self.config['published_results']
+        if self.config['synthetic'] is False:validate_result_snapshot(result,False)
         own=next((x for x in result['rows'] if app and x['application_id']==app.id),None) if result else None
         history=await rows(self.s,"SELECT kind,occurred_at,after_snapshot FROM competition_workflow_events WHERE competition_id=:cid AND subject_id=:aid AND kind='application_review' ORDER BY occurred_at",cid=self.c.id,aid=app.id if app else '')
-        return {'published':result is not None,'synthetic':True,'result':own,'review_history':history}
+        return {'published':result is not None,'synthetic':self.config['synthetic'],'result':own,'review_history':history}

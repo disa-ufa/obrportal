@@ -6,6 +6,8 @@ import {
   committeeRegistrationRequest,
 } from "../api/client";
 
+import { RegistrationDocumentDialog } from "../components/auth/RegistrationDocumentDialog";
+
 const PAGE_SIZE = 25;
 
 const STATES = {
@@ -125,7 +127,7 @@ function Info({ label, value }) {
   );
 }
 
-function RegistryBody({ userId, revision, act, onDetailOpenChange }) {
+function RegistryBody({ userId, revision, act, onDetailOpenChange, requestedRole, onBusyChange }) {
 
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
@@ -143,6 +145,7 @@ function RegistryBody({ userId, revision, act, onDetailOpenChange }) {
   const [decision, setDecision] = useState(null);
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
+  const [openedDocument, setOpenedDocument] = useState(null);
   const [decisionError, setDecisionError] = useState("");
 
   const inFlight = useRef(false);
@@ -167,6 +170,7 @@ function RegistryBody({ userId, revision, act, onDetailOpenChange }) {
     committeeRegistrationRequest(owner, {
       kind: "list",
       query: {
+        requested_role: requestedRole,
         q: query,
         state: filter,
         limit: String(PAGE_SIZE),
@@ -179,6 +183,8 @@ function RegistryBody({ userId, revision, act, onDetailOpenChange }) {
         if (!alive) return;
 
         if (
+          (result?.requested_role !== undefined && result.requested_role !== requestedRole) ||
+          (requestedRole === "competition_expert" && result?.requested_role !== requestedRole) ||
           !Array.isArray(result?.items) ||
           !result.totals ||
           !Number.isInteger(result.filtered_total) ||
@@ -243,6 +249,7 @@ function RegistryBody({ userId, revision, act, onDetailOpenChange }) {
     committeeRegistrationRequest(owner, {
       kind: "detail",
       id: selected,
+      query: { requested_role: requestedRole },
       signal: controller.signal,
     })
       .then(result => {
@@ -251,6 +258,8 @@ function RegistryBody({ userId, revision, act, onDetailOpenChange }) {
 
         if (
           result?.form?.id !== selected ||
+          (result.form.requested_role !== undefined && result.form.requested_role !== requestedRole) ||
+          (requestedRole === "competition_expert" && result.form.requested_role !== requestedRole) ||
           result.form.status !== "submitted" ||
           !STATES[result.form.membership_state] ||
           !Number.isInteger(result.form.membership_version) ||
@@ -287,6 +296,7 @@ function RegistryBody({ userId, revision, act, onDetailOpenChange }) {
 
     detailOwner.current = null;
 
+    setOpenedDocument(null);
     setSelected(null);
     setDetail(null);
     setDetailError("");
@@ -329,6 +339,14 @@ function RegistryBody({ userId, revision, act, onDetailOpenChange }) {
 
     setSelected(id);
     setReload(value => value + 1);
+  }
+
+  function acceptedDocument(kind) {
+    const revision = detail?.[kind];
+    if (!detail?.form || revision?.integrity_verified !== true || typeof revision.text !== "string" || !revision.text.trim()) return null;
+    return { identity: `${detail.form.id}:${kind}:${revision.content_sha256 || revision.version || "accepted"}`,
+      title: kind === "rules" ? "Принятое положение о конкурсе" : "Принятое согласие на обработку персональных данных",
+      text: revision.text, version: revision.version, testOnly: detail.registration_checks?.test_documents === true };
   }
 
   const form = detail?.form;
@@ -403,6 +421,7 @@ function RegistryBody({ userId, revision, act, onDetailOpenChange }) {
 
     inFlight.current = true;
 
+    onBusyChange(true);
     setSaving(true);
     setDecisionError("");
 
@@ -472,7 +491,7 @@ function RegistryBody({ userId, revision, act, onDetailOpenChange }) {
 
       inFlight.current = false;
 
-      if (active.current) setSaving(false);
+      if (active.current) { setSaving(false); onBusyChange(false); }
     }
   }
 
@@ -520,7 +539,7 @@ return (
           </h2>
 
           <p className="mt-2 text-sm leading-6 text-slate-600">
-            Анкеты участников, направленные оргкомитету для получения
+            Анкеты, направленные оргкомитету для получения
             допуска. Конкурсные работы рассматриваются отдельно.
           </p>
         </div>
@@ -658,7 +677,7 @@ return (
 
                 <thead className="bg-slate-50 text-xs font-semibold text-slate-600">
                   <tr>
-                    <th scope="col" className="p-3">Участник</th>
+                    <th scope="col" className="p-3">{requestedRole === "competition_expert" ? "Эксперт" : "Участник"}</th>
                     <th scope="col" className="p-3">Организация</th>
                     <th scope="col" className="p-3">Дата подачи</th>
                     <th scope="col" className="p-3">Статус</th>
@@ -787,12 +806,12 @@ return (
 
       {selected && (
 
-        <article ref={detailArticle} tabIndex={-1} aria-label="Регистрационная анкета участника" className="scroll-mt-28 space-y-5 outline-none">
+        <article ref={detailArticle} tabIndex={-1} aria-label={requestedRole === "competition_expert" ? "Регистрационная анкета эксперта" : "Регистрационная анкета участника"} className="scroll-mt-28 space-y-5 outline-none">
 
           <div className="flex flex-wrap items-center justify-between gap-3">
 
             <h3 className="text-lg font-bold text-slate-900">
-              Карточка участника
+              {requestedRole === "competition_expert" ? "Карточка эксперта" : "Карточка участника"}
             </h3>
 
             <button
@@ -801,7 +820,7 @@ return (
               className={BTN}
               onClick={clearSelection}
             >
-              ← Вернуться к участникам
+              ← Вернуться к анкетам
             </button>
 
           </div>
@@ -815,7 +834,7 @@ return (
           ) : !detail ? (
 
             <p role="status" className="text-sm text-slate-500">
-              Загружаем сведения об участнике...
+              Загружаем сведения об анкете...
             </p>
 
           ) : (
@@ -885,11 +904,6 @@ return (
       : "Принятие обязательных условий не подтверждено"}
   </p>
 
-  {detail.registration_checks?.test_documents === true && (
-    <p className="text-xs text-amber-800">
-      Демонстрационный режим: документы тестовые.
-    </p>
-  )}
 
   {form.membership_state === "pending" &&
     !(
@@ -911,6 +925,18 @@ return (
               
 
 
+
+<details className="rounded-xl border border-slate-200 p-4">
+  <summary className="cursor-pointer font-semibold text-slate-900">Согласие и условия участия</summary>
+  <dl className="mt-3"><Info label="Принятие условий (Уфа)" value={formatDate(form.accepted_at)} /></dl>
+  {[["rules", "Положение о конкурсе"], ["consent", "Согласие на обработку персональных данных"]].map(([kind, label]) => (
+    <div key={kind} className="mt-3">
+      <button type="button" className="text-sm font-semibold text-blue-700 underline disabled:text-slate-500"
+        disabled={!acceptedDocument(kind)} onClick={() => setOpenedDocument(kind)}>{label}</button>
+      <p className="text-xs text-slate-500">{acceptedDocument(kind) ? "Принятая редакция доступна." : "Принятая редакция временно недоступна."}</p>
+    </div>
+  ))}
+</details>
 
 <section className="space-y-3 rounded-xl border border-slate-200 p-4">
   <h4 className="font-semibold text-slate-900">
@@ -956,7 +982,7 @@ return (
                   </h4>
 
                   <p className="text-sm text-slate-700">
-                    Участник: {nameOf(form)}
+                    {requestedRole === "competition_expert" ? "Эксперт" : "Участник"}: {nameOf(form)}
                   </p>
 
                   <label className="block">
@@ -1091,6 +1117,7 @@ return (
         Время указано по Уфе.
       </p>)}
 
+      <RegistrationDocumentDialog revision={openedDocument ? acceptedDocument(openedDocument) : null} onClose={() => setOpenedDocument(null)} />
     </section>
   );
 }
@@ -1098,6 +1125,8 @@ return (
 export function CommitteeRegistrationRegistry(props) {
 
   const [generation, setGeneration] = useState(0);
+  const [requestedRole, setRequestedRole] = useState("competition_participant");
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
 
@@ -1129,9 +1158,16 @@ export function CommitteeRegistrationRegistry(props) {
   if (!props.userId) return null;
 
   return (
-    <RegistryBody
-      key={`${props.userId}:${generation}`}
-      {...props}
-    />
+    <>
+      <div role="group" aria-label="Роль регистрационных анкет" className="flex gap-2">
+        {[["competition_participant", "Участники"], ["competition_expert", "Эксперты"]].map(([role, title]) => (
+          <button type="button" key={role} disabled={busy} aria-pressed={requestedRole === role}
+            onClick={() => { if (!busy) setRequestedRole(role); }}
+            className={requestedRole === role ? PRIMARY : BTN}>{title}</button>
+        ))}
+      </div>
+      <RegistryBody key={`${props.userId}:${generation}:${requestedRole}`} {...props}
+        requestedRole={requestedRole} onBusyChange={setBusy} />
+    </>
   );
 }

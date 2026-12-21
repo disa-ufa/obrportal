@@ -4,6 +4,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.auth import get_current_user
+from app.services.competition_intake import load_intake_enabled
 from app.db.session import get_db
 from app.models.competition import Competition, CompetitionApplication
 from app.models.user import User
@@ -53,8 +54,11 @@ async def entry_status(
                 CompetitionApplication.user_id == current_user.id,
             ))).scalar_one_or_none()
 
+        applications_enabled = await load_intake_enabled(session, competition.id) if competition else False
+
     decision = assess_competition_entry(CompetitionEntryFacts(
         authenticated=True,
+        applications_enabled=applications_enabled,
         account_active=current_user.is_active,
         email_verified=current_user.is_email_verified,
         admission_verified=admitted,

@@ -25,6 +25,16 @@ export function authPathWithContext(page, search = "") {
   return `/${page}${isCompetitionAuthIntent(search) ? competitionAuthQuery() : ""}`;
 }
 
+// Navigation only: the workspace still verifies the contest-scoped membership.
+export function competitionCabinetAfterLogin(user) {
+  if (userHasRole(user, "competition_committee")) return "/distant-teacher/committee";
+  if (userHasRole(user, "competition_expert")) return COMPETITION_EXPERT_PATH;
+  if (userHasRole(user, "competition_participant")) return COMPETITION_PARTICIPANT_PATH;
+  if (userHasRole(user, "admin")) return "/distant-teacher";
+  // Pending participant/expert registrations have no approved role yet.
+  return COMPETITION_PARTICIPANT_PATH;
+}
+
 export function contestDestinationAfterLogin(user, search = "") {
   if (!isCompetitionAuthIntent(search)) return null;
   // Existing privileged accounts retain their standard destinations.

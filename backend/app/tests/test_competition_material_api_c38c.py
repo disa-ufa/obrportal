@@ -37,7 +37,7 @@ class MaterialsHttpTests(unittest.IsolatedAsyncioTestCase):
         self.app_id = 'synthetic-app'
         self.repository = MemoryMaterialRepository(
             users={self.user.id:True, 'other-user':True},
-            competition={'id':'synthetic-competition','slug':'distant-teacher','status':'registration',
+            competition={'id':'synthetic-competition','slug':'distant-teacher','status':'registration','applications_enabled':True,
                 'open_at':self.now-timedelta(days=1),'close_at':self.now+timedelta(days=1)},
             applications={self.app_id:{'id':self.app_id,'user_id':self.user.id,
                 'competition_id':'synthetic-competition','status':'draft','version':1},

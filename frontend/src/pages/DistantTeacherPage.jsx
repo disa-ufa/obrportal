@@ -1,8 +1,9 @@
 import { useContext, useEffect, useState } from "react";
+import { withIntakeClock } from "../api/competitionIntake.mjs";
 import { CompetitionLandingContext } from "../components/layout/CompetitionLandingContext";
 import { PortalPrimaryNavigation } from "../components/layout/PublicShell";
 import { CompetitionBrandMark } from "../components/auth/CompetitionBrandMark";
-import { Phone, Building2, BookOpen, MapPin, HelpCircle } from "lucide-react";
+import { Phone, Building2, BookOpen, HelpCircle } from "lucide-react";
 import { Link } from "react-router-dom";
 import {
   HERO_TEXT as T,
@@ -105,7 +106,7 @@ function useHeroConfiguration(pilotSession) {
         const data = await response.json();
 
         if (active && controller === current) {
-          snapshot = data;
+          snapshot = withIntakeClock(data);
           publish();
         }
       } catch {
@@ -214,7 +215,7 @@ function CompetitionLandingHeader({ props, registrationEnabled }) {
                 to={COMPETITION_LOGIN}
               >
                 <LogIn size={18} aria-hidden="true"/>
-                Войти в кабинет
+                Войти
               </Link>
               {registrationEnabled && (
                 <Link
@@ -222,7 +223,7 @@ function CompetitionLandingHeader({ props, registrationEnabled }) {
                   to={COMPETITION_REGISTER}
                 >
                   <UserRoundPlus size={18} aria-hidden="true"/>
-                  Зарегистрироваться
+                  Регистрация
                 </Link>
               )}
             </>
@@ -345,15 +346,6 @@ export function DistantTeacherHero({
               <strong>{hero.period}</strong>
               {!standaloneLanding && <small>{T.tzLabel} {hero.timezone}</small>}
             </div>
-            {standaloneLanding && (
-              <div className="dt-site-period-zone">
-                <MapPin size={22} aria-hidden="true"/>
-                <div>
-                  <span>{T.tzLabel}</span>
-                  <strong>{hero.timezone}</strong>
-                </div>
-              </div>
-            )}
           </div>
         )}
         {initializingAuth ? (

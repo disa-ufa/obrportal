@@ -45,7 +45,7 @@ export function readCompetitionEntry(value) {
   if (ui.state === "eligible_read_only" && (!value.admission_verified || !ui.registration_open)) fail();
   if (ui.state === "existing_application_read_only" && !ui.can_view_own_application) fail();
   if (ui.state === "registration_closed" && ui.registration_open) fail();
-  if (ui.registration_open && (value.competition_status !== "registration" ||
+  if (ui.registration_open && (!["registration", "review"].includes(value.competition_status) ||
       !date(value.applications_open_at) || !date(value.applications_close_at) ||
       !(Date.parse(value.applications_open_at) <= Date.parse(value.evaluated_at) &&
         Date.parse(value.evaluated_at) < Date.parse(value.applications_close_at)))) fail();

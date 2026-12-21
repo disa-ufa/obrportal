@@ -9,6 +9,7 @@ from hashlib import sha256
 from uuid import uuid4
 
 from app.services.competition_material_rules import assert_material_transition
+from app.services.competition_intake import intake_open
 from app.services.competition_material_storage import StorageFailure, StreamTooLarge
 
 
@@ -87,9 +88,9 @@ class MaterialOperations:
             raise MaterialOperationError(403, 'material.account_inactive')
         competition = data['competition']
         now = self.clock()
-        if (competition['slug'] != 'distant-teacher' or competition['status'] != 'registration'
-                or competition['open_at'].tzinfo is None or competition['close_at'].tzinfo is None
-                or not competition['open_at'] <= now < competition['close_at']):
+        if (competition['slug'] != 'distant-teacher' or not intake_open(
+                competition.get('applications_enabled'), competition['status'],
+                competition.get('open_at'), competition.get('close_at'), now)):
             raise MaterialOperationError(409, 'material.registration_closed')
         apps = [a for a in data['applications'].values()
                 if a['user_id'] == user_id and a['competition_id'] == competition['id']]

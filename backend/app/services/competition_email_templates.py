@@ -12,8 +12,17 @@ def build_competition_email(*, recipient, user_email, url, expires_at, recovery,
     parts = urlsplit(url)
     values = parse_qs(parts.query, keep_blank_values=True)
     path = "/distant-teacher/reset-password" if recovery else "/distant-teacher/set-password"
-    if (parts.scheme != "http" or parts.hostname not in ("127.0.0.1", "localhost")
-            or parts.port != 18082 or parts.path != path or parts.fragment
+    configured = urlsplit(email_settings.public_base_url)
+    # Bind links to the configured local origin; isolated stands use their own port.
+    # This remains a localhost-only template, never an arbitrary redirect target.
+    if (configured.scheme != "http" or configured.hostname not in ("127.0.0.1", "localhost")
+            or configured.username is not None or configured.password is not None
+            or configured.path not in ("", "/") or configured.query or configured.fragment
+            or parts.scheme != configured.scheme or parts.hostname != configured.hostname
+            or configured.port == 0
+            or (parts.port if parts.port is not None else 80) != (configured.port if configured.port is not None else 80)
+            or parts.username is not None or parts.password is not None
+            or parts.path != path or parts.fragment
             or set(values) != {"token"} or len(values["token"]) != 1
             or not 16 <= len(values["token"][0]) <= 512):
         raise ValueError("Invalid local competition link")

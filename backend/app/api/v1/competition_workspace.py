@@ -34,6 +34,7 @@ class Configuration(Strict):
     title:str=Field(min_length=1,max_length=512)
     timezone:str=Field(min_length=1,max_length=64)
     status:Literal['draft','registration','review','final','closed','archived']
+    applications_enabled:bool|None=Field(default=None,strict=True)
     applications_open_at:datetime|None=None
     applications_close_at:datetime|None=None
 
@@ -175,7 +176,7 @@ async def public_configuration(slug:str,session=Depends(get_db)):
     found = await rows(
         session,
         'SELECT c.slug,c.title,c.status,c.timezone,'
-        'c.applications_open_at,c.applications_close_at '
+        'c.applications_open_at,c.applications_close_at,s.applications_enabled,clock_timestamp() AS evaluated_at '
         'FROM competitions c '
         'JOIN competition_workspace_settings s ON s.competition_id=c.id '
         'WHERE c.slug=:slug AND s.synthetic=:synthetic',
@@ -197,7 +198,9 @@ async def overview(w=Depends(read_context)):
 
 @router.put('/competitions/{slug}/workspace/configuration')
 async def configure(payload:Configuration,k=Depends(key),w=Depends(context)):
-    return await perform(w,w.configure(payload.model_dump(),k))
+    # Preserve the old request fingerprint when an older client omits the switch.
+    fields = payload.model_dump(exclude={'applications_enabled'} if 'applications_enabled' not in payload.model_fields_set else set())
+    return await perform(w,w.configure(fields,k))
 
 
 @router.post('/competitions/{slug}/workspace/test-consent')
@@ -317,8 +320,8 @@ async def applications(q:str='',status:str|None=None,w=Depends(context)):
 
 
 @router.get('/competitions/{slug}/workspace/applications/{aid}')
-async def application_detail(aid:str,w=Depends(context)):
-    return await w.application_detail(aid)
+async def application_detail(aid:str,view:Literal['default','expert']='default',w=Depends(context)):
+    return await w.application_detail(aid,expert_view=view=='expert')
 
 
 @router.put('/competitions/{slug}/workspace/applications/{aid}/review')
@@ -342,7 +345,8 @@ async def score(jid:str,payload:Scores,k=Depends(key),w=Depends(context)):
 
 
 @router.get('/competitions/{slug}/workspace/results/preview')
-async def preview(w=Depends(context)):
+async def preview(w=Depends(context),progress:bool=False):
+    if progress:return await w.committee_results_progress()
     return await w.calculate_results()
 
 
@@ -359,6 +363,7 @@ async def own_result(w=Depends(context)):
 @router.get('/competitions/{slug}/workspace/result/document')
 async def result_document(w=Depends(context)):
     result=await w.own_result()
+    if result['synthetic'] is not True:raise HTTPException(404,'results.official_document_not_qualified')
     if not result['result']:raise HTTPException(404,'results.not_published')
     content='ТЕСТОВЫЙ ДОКУМЕНТ — НЕ ОФИЦИАЛЬНЫЙ ДИПЛОМ\nЛокальная демонстрация ОбрПортала\n'+json.dumps(result['result'],ensure_ascii=False,indent=2)
     return Response(content.encode(),media_type='text/plain',headers={'Content-Disposition':'attachment; filename="TEST-competition-result.txt"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
@@ -366,13 +371,18 @@ async def result_document(w=Depends(context)):
 
 @router.get('/competitions/{slug}/published-results')
 async def published(slug:str,session=Depends(get_db)):
-    from app.services.competition_workspace import runtime_profile
-    if await runtime_profile(session) != 'full-local-v1':
+    from app.services.competition_workspace import runtime_profile, rows, validate_result_snapshot
+    profile=await runtime_profile(session)
+    if profile not in ('full-local-v1','full-operational-v1'):
         raise HTTPException(404,'results.unavailable')
-    from app.services.competition_workspace import rows
-    found=await rows(session,'SELECT s.published_results FROM competition_workspace_settings s JOIN competitions c ON c.id=s.competition_id WHERE c.slug=:slug AND s.synthetic',slug=slug)
+    synthetic=profile=='full-local-v1'
+    found=await rows(session,'SELECT s.published_results,c.status FROM competition_workspace_settings s JOIN competitions c ON c.id=s.competition_id WHERE c.slug=:slug AND s.synthetic=:synthetic',slug=slug,synthetic=synthetic)
     result=found[0]['published_results'] if found else None
-    return {'published':result is not None,'synthetic':True,'method':result['method'] if result else None,
+    if not synthetic:
+        if result is not None and found[0]['status'] not in ('final','closed','archived'):
+            raise HTTPException(409,'results.invalid_published_snapshot')
+        validate_result_snapshot(result,synthetic)
+    return {'published':result is not None,'synthetic':synthetic,'method':result['method'] if result else None,
             'rows':[{k:r[k] for k in ('work_code','score','rank')} for r in result['rows']] if result else []}
 
 # Authenticated registration for the distant-teacher contest.
@@ -385,6 +395,7 @@ from app.services.competition_registration_local import registration_email_allow
 
 
 class ExistingRegistrationRequest(Strict):
+    requested_role: Literal["competition_participant", "competition_expert"] = "competition_participant"
     last_name: str = Field(min_length=1, max_length=128)
     first_name: str = Field(min_length=1, max_length=128)
     middle_name: str | None = Field(default=None, max_length=128)
@@ -412,7 +423,10 @@ def require_registration_scope(w):
 
 
 @router.get('/competitions/{slug}/workspace/registration')
-async def account_registration_status(w=Depends(context)):
+async def account_registration_status(
+    requested_role: Literal["competition_participant", "competition_expert"] = "competition_participant",
+    w=Depends(context),
+):
 
     require_registration_scope(w)
 
@@ -433,8 +447,15 @@ async def account_registration_status(w=Depends(context)):
     """,
         cid=config["id"],
         uid=w.actor_id,
-        role=reg.PARTICIPANT,
+        role=requested_role,
     )
+
+    # Preserve the existing one-active-intent-per-contest/user contract.
+    submitted_intent = await reg.one(w.s, """
+        SELECT requested_role
+        FROM public.competition_registration_intents
+        WHERE competition_id=:cid AND user_id=:uid AND status='submitted'
+    """, cid=config["id"], uid=w.actor_id)
 
     blockers = []
 
@@ -446,7 +467,7 @@ async def account_registration_status(w=Depends(context)):
     if not registration_email_allowed(email):
         blockers.append("synthetic_email_required")
 
-    if membership is not None:
+    if membership is not None or submitted_intent is not None:
         blockers.append("already_requested")
 
     if not reg.settings.public_registration_enabled:
@@ -498,6 +519,9 @@ async def account_registration_status(w=Depends(context)):
         "synthetic": config["synthetic"],
         "period_open": period_open,
         "mode": "existing_account",
+        "requested_role": requested_role,
+        "supported_roles": [reg.PARTICIPANT, reg.EXPERT],
+        "submitted_role": submitted_intent["requested_role"] if submitted_intent else None,
         "blockers": blockers,
         "documents": documents,
         "account": {
@@ -540,6 +564,7 @@ async def account_registration_submit(
             accepted_rules=payload.terms_accepted,
             accepted_personal_data=payload.personal_data_consent,
             accepted_documents=accepted,
+            requested_role=payload.requested_role,
         )
 
         if result["status"] == "submitted":
@@ -580,7 +605,7 @@ async def account_registration_submit(
             "competition.transaction_conflict_reload_or_retry",
         ) from None
 
-# Registration registry: submitted participant forms only.
+# Registration registry: submitted forms, scoped by requested role.
 # Keep membership decisions and registration evidence separate.
 
 from hashlib import sha256 as registration_sha256
@@ -596,7 +621,8 @@ REGISTRATION_REGISTRY_FROM = """
      AND m.user_id = r.user_id
     WHERE r.competition_id = :cid
       AND r.status = 'submitted'
-      AND m.role_code = 'competition_participant'
+      AND m.role_code = :requested_role
+      AND r.requested_role = m.role_code
 """
 
 
@@ -613,6 +639,7 @@ async def require_registration_committee(w):
 async def committee_registration_registry(
     response: RegistrationResponse,
     q: str = RegistrationQuery(default="", max_length=200),
+    requested_role: Literal["competition_participant", "competition_expert"] = "competition_participant",
     state: Literal[
         "", "pending", "approved", "rejected", "revoked"
     ] = "",
@@ -628,6 +655,7 @@ async def committee_registration_registry(
     params = {
         "cid": w.c.id,
         "state": state,
+        "requested_role": requested_role,
         "q": q.strip(),
         "limit": limit,
         "offset": offset,
@@ -660,7 +688,7 @@ async def committee_registration_registry(
         """ + REGISTRATION_REGISTRY_FROM + """
             GROUP BY m.state
         """),
-        {"cid": w.c.id},
+        {"cid": w.c.id, "requested_role": requested_role},
     )
 
     totals = {
@@ -692,6 +720,7 @@ async def committee_registration_registry(
         text("""
             SELECT
                 r.id,
+                r.requested_role,
                 r.user_id,
                 r.last_name,
                 r.first_name,
@@ -711,6 +740,7 @@ async def committee_registration_registry(
     )
 
     return jsonable({
+        "requested_role": requested_role,
         "items": [
             dict(row) for row in result.mappings()
         ],
@@ -727,6 +757,7 @@ async def committee_registration_registry(
 async def committee_registration_detail(
     intent_id: str,
     response: RegistrationResponse,
+    requested_role: Literal["competition_participant", "competition_expert"] = "competition_participant",
     w=Depends(context),
 ):
 
@@ -738,6 +769,7 @@ async def committee_registration_detail(
         text("""
             SELECT
                 r.id,
+                r.requested_role,
                 r.user_id,
                 r.last_name,
                 r.first_name,
@@ -764,6 +796,7 @@ async def committee_registration_detail(
         {
             "cid": w.c.id,
             "intent_id": intent_id,
+            "requested_role": requested_role,
         },
     )
 
@@ -1185,7 +1218,7 @@ async def material_download_session(vid:str,w=Depends(context)):
     version=await w.s.get(CompetitionMaterialVersion,vid)
     if not version or version.competition_id!=w.c.id or version.technical_status!='ready':
         raise HTTPException(404,'material.not_found')
-    await w.material_versions(version.material_id)
+    await w.require_material_version(version)
     path=f'/api/v1/competitions/{w.slug}/workspace/material-versions/{vid}/download'
     value=dispatch.seal({'uid':w.actor_id,'slug':w.slug,'vid':vid,'expires':int(time.time())+120})
     response=Response(json.dumps({'url':path}),media_type='application/json')

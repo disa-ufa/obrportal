@@ -34,6 +34,22 @@ try {
     }
 } catch {
     $intent=Join-Path $directory 'publication-intent.json'
-    $output=if (Test-Path -LiteralPath $intent) {@{state='awaiting_confirmation'}} else {@{state='error';code='material.processing_failed'}}
+    if (Test-Path -LiteralPath $intent) {
+        $output=@{state='awaiting_confirmation'}
+    } elseif ($_.Exception.Message -ceq 'PUBLICATION_INTAKE_PAUSED') {
+        # Never resubmit an intent, or retry an uncertain queue state.
+        try {
+            $state=Get-ObrQueueState $directory
+            if ($state -cin @('pending','verified')) {
+                $output=@{state='accepted';code='material.intake_paused'}
+            } else {
+                $output=@{state='review_required';code='material.operation_incomplete'}
+            }
+        } catch {
+            $output=@{state='review_required';code='material.operation_incomplete'}
+        }
+    } else {
+        $output=@{state='error';code='material.processing_failed'}
+    }
 }
 Write-Output ('DISPATCH_RESULT='+($output|ConvertTo-Json -Compress -Depth 30))

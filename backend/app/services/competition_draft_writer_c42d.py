@@ -10,6 +10,7 @@ from app.models.user import User
 from app.models.competition import Competition, CompetitionApplication as Application
 from app.models.competition_audit import CompetitionApplicationEvent
 from app.services.competition_application_rules import CompetitionValidationError
+from app.services.competition_intake import load_intake_enabled
 from app.services.competition_role_scope_c41e import load_global_competition_role_evidence
 from app.services.competition_membership_read_c41f import load_verified_membership_proof
 from app.services.competition_draft_guard_c42a import (
@@ -62,6 +63,7 @@ async def load_context(session, actor_id):
         competition_status=contest.status, applications_open_at=contest.applications_open_at,
         applications_close_at=contest.applications_close_at, evaluated_at=now,
         owner_lookup_verified=True,
+        applications_enabled=await load_intake_enabled(session, contest.id),
         existing=OwnedDraftSnapshot(application.id, contest.id, user.id,
             application.status, application.version) if application else None,
     )

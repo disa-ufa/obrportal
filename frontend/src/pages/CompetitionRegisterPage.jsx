@@ -44,7 +44,11 @@ function CompetitionRegisterForm({
     statusLoading,
     accountEmail,
     registrationMembership,
+    requestedRole,
+    onRoleChange,
 }) {
+  const isExpertRegistration = requestedRole === "competition_expert";
+
   const rules = registrationDocument(registrationDocuments, "rules");
   const consent = registrationDocument(registrationDocuments, "consent");
   const [acceptedRules, setAcceptedRules] = competitionUseState("");
@@ -107,14 +111,71 @@ function CompetitionRegisterForm({
               id="competition-register-title"
               className="text-2xl font-black tracking-tight text-slate-900"
             >
-              {user ? "Заявка на участие в конкурсе" : "Регистрация участника конкурса"}
+              {isExpertRegistration
+                ? (user
+                    ? "Заявка на получение статуса эксперта"
+                    : "Регистрация эксперта конкурса")
+                : (user
+                    ? "Заявка на участие в конкурсе"
+                    : "Регистрация участника конкурса")}
             </h1>
 
             <p className="mt-3 text-sm leading-6 text-slate-600">
-              Заполните анкету для подачи заявки на участие
-              в конкурсе.
+              {isExpertRegistration
+                ? "Заполните анкету для регистрации в качестве эксперта конкурса."
+                : "Заполните анкету для подачи заявки на участие в конкурсе."}
             </p>
           </div>
+
+          {!registrationMembership && !registrationReceipt && (
+            <div
+              role="group"
+              aria-label="Тип регистрации"
+              className="mb-6 grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1.5"
+            >
+              <button
+                type="button"
+                aria-pressed={!isExpertRegistration}
+                disabled={loading}
+                onClick={() => {
+                  if (!isExpertRegistration) return;
+                  onRoleChange("competition_participant");
+                  setOpenedDocument(null);
+                  setAcceptedRules("");
+                  setAcceptedConsent("");
+                }}
+                className={`flex min-h-12 items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm font-bold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50 ${
+                  !isExpertRegistration
+                    ? "bg-blue-700 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-white hover:text-blue-700"
+                }`}
+              >
+                <UserRound size={19} aria-hidden="true"/>
+                Участник
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={isExpertRegistration}
+                disabled={loading}
+                onClick={() => {
+                  if (isExpertRegistration) return;
+                  onRoleChange("competition_expert");
+                  setOpenedDocument(null);
+                  setAcceptedRules("");
+                  setAcceptedConsent("");
+                }}
+                className={`flex min-h-12 items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm font-bold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50 ${
+                  isExpertRegistration
+                    ? "bg-blue-700 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-white hover:text-blue-700"
+                }`}
+              >
+                <ShieldCheck size={19} aria-hidden="true"/>
+                Эксперт
+              </button>
+            </div>
+          )}
 
           {user && (
             <div className="mb-6 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm leading-6 text-blue-900">
@@ -134,7 +195,7 @@ function CompetitionRegisterForm({
             </div>
           )}
 
-          <form onSubmit={submit} aria-busy={loading}>
+          <form onSubmit={submit} aria-busy={loading || statusLoading}>
   <div className="mb-6 space-y-4">
     {user && registrationMembership && (
       <section
@@ -148,11 +209,11 @@ function CompetitionRegisterForm({
           {registrationMembershipMessage(registrationMembership.state)}
         </p>
         <Link
-          to="/distant-teacher/participant"
+          to={isExpertRegistration ? "/distant-teacher/expert" : "/distant-teacher/participant"}
           className="inline-flex rounded-lg bg-blue-700 px-4 py-2 text-sm font-bold text-white hover:bg-blue-800"
         >
           {registrationMembership.state === "approved"
-            ? "Перейти в кабинет участника"
+            ? (isExpertRegistration ? "Перейти в кабинет эксперта" : "Перейти в кабинет участника")
             : "Открыть кабинет конкурса"}
         </Link>
       </section>
@@ -171,11 +232,6 @@ function CompetitionRegisterForm({
       </div>
     )}
 
-    {syntheticRegistration && registrationAvailable && (
-      <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-        Локальный функциональный стенд. Документы — рабочие тестовые редакции; для анкеты используйте вымышленные сведения. Email может быть действительным. Письма доступны в локальной тестовой почте.
-      </div>
-    )}
 
     {!registrationMembership && !registrationReceipt && (
       <section
@@ -183,6 +239,11 @@ function CompetitionRegisterForm({
         className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3"
       >
         <h3 className="text-sm font-semibold text-slate-900">Условия участия</h3>
+        {syntheticRegistration && registrationAvailable && (
+          <p role="status" className="text-xs leading-5 text-amber-800">
+            Тестовые документы. Используйте только вымышленные данные.
+          </p>
+        )}
         {[["rules", rules, "Положение о конкурсе"],
           ["consent", consent, "Согласие на обработку персональных данных"]].map(([kind, revision, title]) => (
           <div key={kind} className="rounded-lg border border-slate-200 bg-white p-3">
@@ -421,9 +482,13 @@ function CompetitionRegisterForm({
                 {loading
                   ? "Отправляем заявку..."
                   : user
-                    ? "Подать заявку на участие"
+                    ? (isExpertRegistration
+                        ? "Подать заявку эксперта"
+                        : "Подать заявку на участие")
                     : "Зарегистрироваться и подать заявку"}
               </button>
+
+
             </fieldset>
             )}
           </form>
@@ -593,6 +658,16 @@ function validMembership(value) {
 }
 
 function CompetitionRegistrationController({ user = null }) {
+  const [requestedRole, setRequestedRole] = competitionUseState("competition_participant");
+  const roleRef = competitionUseRef(requestedRole);
+  function changeRole(role) {
+    if (registerInFlight.current || role === roleRef.current) return;
+    roleRef.current = role;
+    ownerRef.current = null;
+    setStatus(null); setStatusLoading(true); setStatusFailed(false);
+    setError(""); setReceipt(null); setResendNotice("");
+    setRequestedRole(role);
+  }
 
   const [status, setStatus] = competitionUseState(null);
   const [statusLoading, setStatusLoading] = competitionUseState(true);
@@ -623,7 +698,7 @@ function CompetitionRegistrationController({ user = null }) {
 
     const request = user
       ? competitionAccountRegistrationRequest(owner, {
-          signal: controller.signal,
+          signal: controller.signal, requestedRole,
         })
       : competitionRegistrationRequest("/status", {
           signal: controller.signal,
@@ -631,7 +706,7 @@ function CompetitionRegistrationController({ user = null }) {
 
     request
       .then((result) => {
-        if (!active) return;
+        if (!active || roleRef.current !== requestedRole) return;
 
         if (
           typeof result?.available !== "boolean" ||
@@ -658,17 +733,24 @@ function CompetitionRegistrationController({ user = null }) {
           ownerRef.current = owner;
         }
 
+        if (result.requested_role !== undefined && result.requested_role !== requestedRole) {
+          throw new Error("Registration role mismatch");
+        }
+        if (user && ["competition_participant", "competition_expert"].includes(result.submitted_role) && result.submitted_role !== requestedRole) {
+          changeRole(result.submitted_role);
+          return;
+        }
         setStatus(result);
       })
       .catch(() => {
-        if (!active || controller.signal.aborted) return;
+        if (!active || controller.signal.aborted || roleRef.current !== requestedRole) return;
 
         ownerRef.current = null;
         setStatusFailed(true);
         setStatus(null);
       })
       .finally(() => {
-        if (active) setStatusLoading(false);
+        if (active && roleRef.current === requestedRole) setStatusLoading(false);
       });
 
     return () => {
@@ -677,7 +759,7 @@ function CompetitionRegistrationController({ user = null }) {
       controller.abort();
     };
 
-  }, [refreshVersion]);
+  }, [refreshVersion, requestedRole]);
 
   const documents = status?.documents && typeof status.documents === "object"
     ? status.documents
@@ -695,6 +777,10 @@ function CompetitionRegistrationController({ user = null }) {
     !statusLoading &&
     !statusFailed &&
     status?.available === true &&
+    (requestedRole !== "competition_expert" ||
+      (Array.isArray(status.supported_roles) && status.supported_roles.includes("competition_expert") &&
+       (!user || status.requested_role === requestedRole))) &&
+    !status.submitted_role &&
     status?.period_open === true &&
     status.blockers.length === 0 &&
     validRegistrationDocuments(documents) &&
@@ -712,6 +798,8 @@ function CompetitionRegistrationController({ user = null }) {
     notice = "Проверяем возможность регистрации...";
   } else if (statusFailed) {
     notice = "Не удалось получить состояние регистрации. Обновите данные или войдите повторно.";
+  } else if (requestedRole === "competition_expert" && !(Array.isArray(status?.supported_roles) && status.supported_roles.includes("competition_expert"))) {
+    notice = "Приём заявок экспертов пока недоступен. Попробуйте позже.";
   } else if (status?.blockers?.length) {
     notice = status.blockers
       .map(code =>
@@ -766,6 +854,7 @@ function CompetitionRegistrationController({ user = null }) {
       : String(fields.email ?? "").trim().toLowerCase();
 
     const body = {
+      requested_role: requestedRole,
       last_name: normalizeRegistrationText(fields.last_name),
       first_name: normalizeRegistrationText(fields.first_name),
       middle_name: normalizeRegistrationText(fields.middle_name) || null,
@@ -814,7 +903,7 @@ function CompetitionRegistrationController({ user = null }) {
         // Do not send email or user_id in the authenticated payload.
         const result = await competitionAccountRegistrationRequest(
           owner,
-          { method: "POST", data: body },
+          { method: "POST", data: body, requestedRole },
         );
 
         if (!["submitted", "already_requested"].includes(result.status)) {
@@ -925,6 +1014,8 @@ function CompetitionRegistrationController({ user = null }) {
   return (
     <CompetitionRegisterForm
       user={user}
+      requestedRole={requestedRole}
+      onRoleChange={changeRole}
       registrationAvailable={available}
       onRegister={register}
       loading={loading}

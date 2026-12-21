@@ -8,6 +8,7 @@ No HTTP routes, database operations or feature toggles are defined here.
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from app.services.competition_intake import intake_open
 
 
 KNOWN_APPLICATION_STATES = frozenset({
@@ -30,6 +31,7 @@ class CompetitionEntryFacts:
     # Only a result loaded by a server-side owner-scoped query may be used.
     owned_application_verified: bool = False
     application_status: str | None = None
+    applications_enabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -51,12 +53,8 @@ def _aware(value: datetime | None) -> bool:
 
 
 def _registration_open(facts: CompetitionEntryFacts) -> bool:
-    start = facts.applications_open_at
-    end = facts.applications_close_at
-    now = facts.evaluated_at
-    if facts.competition_status != "registration" or not all(_aware(x) for x in (start, end, now)):
-        return False
-    return start.astimezone(timezone.utc) <= now.astimezone(timezone.utc) < end.astimezone(timezone.utc)
+    return intake_open(facts.applications_enabled, facts.competition_status,
+                       facts.applications_open_at, facts.applications_close_at, facts.evaluated_at)
 
 
 def _decision(

@@ -29,6 +29,8 @@ class SubmitTests(unittest.IsolatedAsyncioTestCase):
         self.session = NS(execute=AsyncMock(return_value=MagicMock()), flush=AsyncMock(),
             commit=AsyncMock(), rollback=AsyncMock(), add=MagicMock())
         self.session.execute.return_value.scalars.return_value.first.return_value = self.consent
+        self.session.execute.return_value.scalar_one.return_value = self.now
+        self.session.execute.return_value.scalar_one_or_none.return_value = True
 
     async def request(self, *, approved=True, auth=True, body=None):
         app = FastAPI()
@@ -150,11 +152,13 @@ class SubmitTests(unittest.IsolatedAsyncioTestCase):
 
             async def acquire_consent_lock(*args, **kwargs):
                 # Advance controlled wall time when the awaited lock is acquired.
-                clock.now.return_value = after
-                if status is not None:
-                    self.competition.status = status
-                if future_start:
-                    self.competition.applications_open_at = before + timedelta(hours=1)
+                if 'competition_application_consents' in str(args[0]):
+                    clock.now.return_value = after
+                    result.scalar_one.return_value = after
+                    if status is not None:
+                        self.competition.status = status
+                    if future_start:
+                        self.competition.applications_open_at = before + timedelta(hours=1)
                 return result
 
             self.session.execute.side_effect = acquire_consent_lock

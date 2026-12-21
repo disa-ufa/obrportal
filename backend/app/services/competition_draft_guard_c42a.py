@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
+from app.services.competition_intake import intake_open
 from app.services.competition_application_rules import (
     CompetitionValidationError,
     normalize_draft_payload,
@@ -55,6 +56,7 @@ class DraftWriteFacts:
     # trusted negative lookup for creation. Never accept this from a client.
     owner_lookup_verified: bool
     existing: OwnedDraftSnapshot | None = None
+    applications_enabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -129,10 +131,8 @@ def plan_draft_change(
         "draft.invalid_registration_window",
     )
     _require(
-        facts.competition_status == "registration"
-        and facts.applications_open_at.astimezone(timezone.utc)
-        <= facts.evaluated_at.astimezone(timezone.utc)
-        < facts.applications_close_at.astimezone(timezone.utc),
+        intake_open(facts.applications_enabled, facts.competition_status,
+                    facts.applications_open_at, facts.applications_close_at, facts.evaluated_at),
         "draft.registration_closed",
     )
     _require(facts.owner_lookup_verified is True, "draft.ownership_unverified")

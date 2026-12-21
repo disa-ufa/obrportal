@@ -76,6 +76,7 @@ router = APIRouter(
 
 
 class RegistrationRequest(PublicRegistrationRequest):
+    requested_role: Literal["competition_participant", "competition_expert"] = "competition_participant"
     municipality: str = Field(min_length=1, max_length=255)
     organization_name: str = Field(min_length=1, max_length=512)
     position: str = Field(min_length=1, max_length=255)
@@ -266,6 +267,7 @@ async def registration_status(
     return {
         "available": not blockers,
         "synthetic": config["synthetic"],
+        "supported_roles": [registration.PARTICIPANT, registration.EXPERT],
         "period_open": period_open,
         "blockers": blockers,
         "documents": documents,
@@ -317,6 +319,7 @@ async def register(
             accepted_rules=payload.terms_accepted,
             accepted_personal_data=payload.personal_data_consent,
             accepted_documents=documents,
+            requested_role=payload.requested_role,
         )
 
         if prepared is None:
