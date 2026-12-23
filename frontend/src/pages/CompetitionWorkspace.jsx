@@ -2,7 +2,7 @@ import { ExpertRegistrationStatus } from "./ExpertRegistrationStatus";
 import { ParticipantPackage, PackageSubmission, participantPackageSummary, MaterialProgress, SubmittedMaterialPanel, displayMaterialSize, displayMaterialDate, submittedVideoLinks, safeMaterialLink } from './ParticipantPackage';
 import { registrationMembershipMessage } from "../utils/competitionRegistrationFlow";
 import { CommitteeRegistrationRegistry } from "./CommitteeRegistrationRegistry";
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, NavLink, Navigate, useLocation } from 'react-router-dom';
 import { competitionWorkspaceApi as api } from '../api/client';
 import { packagePreview, nativePackageDownload } from '../api/materialPackageTransport';
@@ -293,7 +293,7 @@ function LockedParticipantSections() {
     [FileCheck, 'Согласие', 'Подтверждение условий участия'],
     [FolderOpen, 'Конкурсные материалы', 'Загрузка конкурсных работ'],
     [Send, 'Подача заявки', 'Проверка и отправка заявки'],
-    [Trophy, 'Мои результаты', 'Результаты и документы конкурса'],
+    [Trophy, 'Мои результаты первого этапа', 'Результаты и документы конкурса'],
   ];
 
   return <div
@@ -2164,46 +2164,19 @@ return <div
             
 
             <h2 className="mt-1 text-xl font-bold">
-              Мои результаты
+              Мои результаты первого этапа
             </h2>
           </div>
         </div>
 
-        {result?.result ? <>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="rounded-xl bg-blue-50 p-5">
-              <p className="text-sm text-slate-600">
-                Место в рейтинге
-              </p>
-
-              <p className="mt-2 text-3xl font-black text-blue-700">
-                {result.result.rank}
-              </p>
-            </div>
-
-            <div className="rounded-xl bg-blue-50 p-5">
-              <p className="text-sm text-slate-600">
-                Итоговый балл
-              </p>
-
-              <p className="mt-2 text-3xl font-black text-blue-700">
-                {result.result.score}
-              </p>
-            </div>
-          </div>
-
-          {result.synthetic === true && <button
-            type="button"
-            className={PRIMARY_BTN}
-            onClick={() => act(
-              () => api.resultDocument(),
-              'Документ локального стенда получен',
-              false
-            )}
-          >
-            Скачать документ локального стенда
-          </button>}
-        </> : <div className="rounded-xl bg-slate-50 p-6 text-center">
+        {result?.result ? <div className="rounded-xl bg-blue-50 p-5">
+          <p className="text-sm text-slate-600">
+            Итоговый балл
+          </p>
+          <p className="mt-2 text-3xl font-black text-blue-700">
+            {result.result.score}
+          </p>
+        </div> : <div className="rounded-xl bg-slate-50 p-6 text-center">
           <Trophy size={32} className="mx-auto text-slate-400"/>
 
           <p className="mt-3 font-semibold text-slate-700">
@@ -2793,10 +2766,12 @@ function Configuration({ overview, act, revision }) {
   const configuration = overview.configuration;
   const [form, setForm] = useState(configuration);
   const [confirmation, setConfirmation] = useState(null);
+  const [transitionError, setTransitionError] = useState('');
 
   useEffect(() => {
     setForm(configuration);
     setConfirmation(null);
+    setTransitionError('');
   }, [configuration, revision]);
 
   if (overview.can_manage !== true) {
@@ -2853,6 +2828,7 @@ function Configuration({ overview, act, revision }) {
   function beginTransition(target = next) {
     if (dirty || !canTransitionCompetition(overview, target)) return;
 
+    setTransitionError('');
     setConfirmation({
       target,
       version: configuration.version,
@@ -2870,12 +2846,13 @@ function Configuration({ overview, act, revision }) {
 
     const target = confirmation.target;
 
+    setTransitionError('');
     act(async () => {
       await api.configure(
         configurationPayload(configuration, configuration, target)
       );
       setConfirmation(null);
-    }, 'Этап конкурса изменён');
+    }, 'Этап конкурса изменён', true, error => setTransitionError(workspaceError(error)));
   }
 
   return <div data-competition-settings="true" className="space-y-5">
@@ -3052,6 +3029,7 @@ function Configuration({ overview, act, revision }) {
           <p className="text-sm text-amber-900">
             {effects[confirmation.target]} Сервер повторно проверит допустимость операции.
           </p>
+          {transitionError && <p role="alert" className="text-sm font-semibold text-red-700">{transitionError}</p>}
           <div className="flex flex-wrap gap-2">
             <button type="button" className={PRIMARY_BTN}
               onClick={confirmTransition}
@@ -4626,6 +4604,21 @@ function expertShellNavigationButton(target) {
 export function ExpertScoreSheet({ criteria, scores, comment, editable, finalized, dirty,
   saved, hasSavedDraft=false, busy=false, saveError='', confirmFinal, onScore, onComment, onSaveDraft, onAskFinal, onCancelFinal, onConfirmFinal }) {
   const summary = expertDraftSummary(criteria, scores);
+  const confirmationId = useId();
+  const descriptionId = confirmationId + '-description';
+  const finishButtonRef = useRef(null);
+  const showConfirmation = editable && confirmFinal && summary.complete;
+  const openConfirmation = useCallback(dialog => {
+    if (!dialog || dialog.open) return;
+    dialog.showModal();
+    dialog.querySelector('[data-expert-score-action="cancel"]')?.focus();
+  }, []);
+
+  function cancelConfirmation() {
+    if (busy) return;
+    onCancelFinal();
+    requestAnimationFrame(() => finishButtonRef.current?.focus());
+  }
   // Sticky only on wide screens, and vertically scrollable for long lists of criteria.
   return <section className={BOX + ' min-w-0 xl:sticky xl:top-24 xl:max-h-[calc(100dvh-7rem)] xl:overflow-y-auto xl:overscroll-contain'} data-expert-score-sheet="true">
     <h3 className="text-lg font-bold">Оценочный лист</h3>
@@ -4683,7 +4676,7 @@ export function ExpertScoreSheet({ criteria, scores, comment, editable, finalize
         onChange={e => onComment(e.target.value)}/>
     </label>
 
-    {saveError && <p role="alert" className="text-sm text-red-700">{saveError}</p>}
+    {saveError && !showConfirmation && <p role="alert" className="text-sm text-red-700">{saveError}</p>}
     {editable && <p role="status" data-expert-save-status={busy?'busy':dirty?'dirty':hasSavedDraft?'saved':'empty'} className={'text-sm '+(dirty?'text-amber-700':hasSavedDraft?'text-green-700':'text-slate-500')}>
       {busy?'Подождите завершения операции…':dirty?'Есть несохранённые изменения.':hasSavedDraft?'Черновик сохранён.':'Начните выставлять баллы или добавьте комментарий.'}
     </p>}
@@ -4696,7 +4689,7 @@ export function ExpertScoreSheet({ criteria, scores, comment, editable, finalize
       <button type="button" data-expert-score-action="draft" className={BTN} disabled={busy || !dirty || !summary.draftValid} onClick={onSaveDraft}>
         Сохранить черновик
       </button>
-      <button type="button" data-expert-score-action="final" className={APPROVE_BTN} disabled={busy || !summary.complete || confirmFinal} onClick={onAskFinal}>
+      <button ref={finishButtonRef} type="button" data-expert-score-action="final" className={APPROVE_BTN} disabled={busy || !summary.complete || confirmFinal} onClick={onAskFinal}>
         Завершить оценивание
       </button>
     </div>}
@@ -4704,14 +4697,22 @@ export function ExpertScoreSheet({ criteria, scores, comment, editable, finalize
       ? 'Для завершения заполните оставшиеся критерии: '+(summary.count-summary.filled)+'.'
       : 'Для завершения исправьте некорректные оценки.'}</p>}
 
-    {editable && confirmFinal && summary.complete && <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
-      <h3 className="font-bold">Подтвердите экспертное заключение</h3>
-      <p className="text-sm">Итоговый балл: {summary.total} из {summary.maximum}. После завершения оценивания редактирование будет недоступно.</p>
+    {showConfirmation && <dialog ref={openConfirmation} aria-labelledby={confirmationId}
+      aria-describedby={descriptionId}
+      onCancel={event => {
+        event.preventDefault();
+        cancelConfirmation();
+      }}
+      className="fixed inset-0 m-auto space-y-4 overflow-y-auto rounded-2xl border-0 bg-white p-5 text-slate-900 shadow-xl backdrop:bg-slate-950/50"
+      style={{width: 'min(30rem, calc(100% - 2rem))', maxHeight: 'calc(100dvh - 2rem)'}}>
+      <h3 id={confirmationId} className="font-bold">Подтвердите экспертное заключение</h3>
+      <p id={descriptionId} className="text-sm">Итоговый балл: {summary.total} из {summary.maximum}. После завершения оценивания редактирование будет недоступно.</p>
+      {saveError && <p role="alert" className="text-sm text-red-700">{saveError}</p>}
       <div className="flex flex-wrap gap-3">
         <button type="button" data-expert-score-action="confirm" className={APPROVE_BTN} disabled={busy} onClick={onConfirmFinal}>Подтвердить оценивание</button>
-        <button type="button" data-expert-score-action="cancel" className={BTN} disabled={busy} onClick={onCancelFinal}>Отмена</button>
+        <button type="button" data-expert-score-action="cancel" className={BTN} disabled={busy} onClick={cancelConfirmation}>Отмена</button>
       </div>
-    </div>}
+    </dialog>}
   </section>;
 }
 
@@ -4938,7 +4939,20 @@ export function CompetitionWorkspace({
     }, 15000);
     return () => { alive = false; window.clearInterval(timer); };
   }, [userId, pathname, revision]);
-  async function act(call, success, refresh = true) { if (busy) return; const owner = actor.current; setBusy(true); setError(''); setMessage(''); try { await call(); if (actor.current === owner) { setMessage(success); if (refresh) reload(); } } catch (e) { if (actor.current === owner) setError(workspaceError(e)); } finally { if (actor.current === owner) setBusy(false); } }
+  async function act(call, success, refresh = true, onError) {
+    if (busy) return;
+    const owner = actor.current;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      await call();
+      if (actor.current === owner) { setMessage(success); if (refresh) reload(); }
+    } catch (error) {
+      if (actor.current === owner) {
+        if (onError) onError(error);
+        else setError(workspaceError(error));
+      }
+    } finally { if (actor.current === owner) setBusy(false); }
+  }
   const page = pathname.split('/')[2] ?? '';
   const showPublic = !page || ['about', 'rules', 'results'].includes(page);
   const isLanding = /^\/distant-teacher\/?$/.test(pathname);
