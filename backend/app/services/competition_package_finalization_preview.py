@@ -26,6 +26,7 @@ from app.models.competition_audit import (
 )
 
 from app.services import competition_package_policy as policy
+from app.services.competition_intake import ACTIVE_INTAKE_STAGES
 
 from app.services.competition_package_objects import (
     PublishedObject,
@@ -501,6 +502,7 @@ async def preflight(
     declared_content_type,
     expected_version,
     key,
+    defer_paused=False,
 ):
     """Short authorization transaction before receiving bytes."""
 
@@ -508,7 +510,12 @@ async def preflight(
 
     app = await owned_application(workspace)
 
-    await workspace.registration()
+    if defer_paused:
+        if (workspace.config.get("synthetic") is not True
+                or getattr(workspace, "_runtime_profile", None) != "full-local-v1"):
+            raise PackageFinalizationError("package.local_test_scope_denied", 403)
+    else:
+        await workspace.registration()
 
     check_expected_version(app, expected_version)
 
@@ -553,6 +560,15 @@ async def preflight(
         material_id = require_canonical_uuid(
             material.id
         )
+
+    if defer_paused:
+        try:
+            await workspace.registration()
+        except HTTPException as exc:
+            if (exc.status_code == 409 and exc.detail == "competition.registration_closed"
+                    and workspace.c.status in ACTIVE_INTAKE_STAGES):
+                raise PackageFinalizationError("package.intake_paused") from None
+            raise
 
     return {
         "competition_id": workspace.c.id,

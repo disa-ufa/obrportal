@@ -91,6 +91,21 @@ def prepare(request):
     return {"intent": intent, "evidence": evidence}
 
 
+async def writer_preflight(workspace, job, expected_version, key):
+    """Expanded internal local reply; never modifies the canonical HTTP plan."""
+    require(workspace.config.get("synthetic") is True
+            and getattr(workspace, "_runtime_profile", None) == "full-local-v1",
+            "local_fixture_scope")
+    plan = await finalizer.preflight(
+        workspace, slot=job["slot"], filename=job["filename"],
+        size_bytes=job["size_bytes"], declared_content_type=job["declared_content_type"],
+        expected_version=expected_version, key=key, defer_paused=True,
+    )
+    return {**plan, "synthetic": True, "filename": job["filename"],
+            "declared_content_type": job["declared_content_type"],
+            "size_bytes": job["size_bytes"]}
+
+
 async def database_phase(phase, request):
     connection = request["connection"]
     # This activation lives in a short-lived internal CLI process only.
@@ -126,11 +141,7 @@ async def database_phase(phase, request):
             job = request["job"]
             expected_version, key = request["expected_version"], request["key"]
             if phase == "preflight":
-                return await finalizer.preflight(
-                    workspace, slot=job["slot"], filename=job["filename"],
-                    size_bytes=job["size_bytes"], declared_content_type=job["declared_content_type"],
-                    expected_version=expected_version, key=key,
-                )
+                return await writer_preflight(workspace, job, expected_version, key)
 
             require(os.statvfs(JOURNAL).f_flag & os.ST_RDONLY, "journal_read_only")
             with JOURNAL.open("rb") as stream:

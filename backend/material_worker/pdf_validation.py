@@ -199,6 +199,7 @@ def run_command(
     *,
     allowed=(0,),
     reject_stderr=False,
+    warning_exit=None,
 ):
 
     remaining = deadline - time.monotonic()
@@ -249,6 +250,9 @@ def run_command(
                 raise PdfValidationError(
                     "pdf.processor_output_limit"
                 )
+
+            if code == warning_exit:
+                raise PdfValidationError("pdf.structure_warning")
 
             if code not in allowed:
                 raise PdfValidationError(
@@ -512,6 +516,7 @@ def validate_pdf(
                 deadline,
                 ("qpdf", "--check", source),
                 reject_stderr=True,
+                warning_exit=3,
             )
 
             _, count_data = run_command(

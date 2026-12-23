@@ -4262,7 +4262,6 @@ export function ExpertWorkIdentity({ assignment, heading = 'h3', headingClass = 
   const name = expertParticipantName(assignment);
   return <div className="min-w-0" data-expert-work-identity="true">
     <Heading className={'break-words text-slate-900 ' + headingClass}>{name || ('Работа ' + assignment.work_code)}</Heading>
-    {name && <p className="mt-1 break-all text-xs text-slate-500">Код работы: {assignment.work_code}</p>}
   </div>;
 }
 

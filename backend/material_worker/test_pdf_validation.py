@@ -317,7 +317,7 @@ class PdfValidationTests(unittest.TestCase):
 
         self.denied(
             path,
-            "pdf.processor_rejected|pdf.processor_warning",
+            "pdf.processor_rejected|pdf.processor_warning|pdf.structure_warning",
         )
 
     def test_javascript_denied(self):

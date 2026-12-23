@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path("/var/lib/clamav/db")
 SOCKET = "/tmp/obr-clamd.sock"
+WARM_SOCKET = "/scanner-socket/clamd.sock"
 MAX_BYTES = 500 * 1024 * 1024
 
 EXPECTED = {
@@ -30,7 +31,7 @@ def require(condition, code):
     if not condition:
         raise RuntimeError(code)
 
-def signatures():
+def signatures(expected=EXPECTED):
     require(os.geteuid() != 0, "root_denied")
     require(
         os.statvfs("/").f_flag & os.ST_RDONLY,
@@ -46,9 +47,9 @@ def signatures():
         if p.suffix.lower() in {".cvd", ".cld"}
     }
 
-    require(files == set(EXPECTED), "signature_set")
+    require(files == set(expected), "signature_set")
 
-    for name, digest in EXPECTED.items():
+    for name, digest in expected.items():
         p = ROOT / name
 
         require(
@@ -80,21 +81,21 @@ def reply(s):
 
     return bytes(out[:-1]).decode("ascii")
 
-def command(cmd):
+def command(cmd, *, socket_path=SOCKET):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(5)
-        s.connect(SOCKET)
+        s.connect(socket_path)
         s.sendall(b"z" + cmd + b"\0")
         return reply(s)
 
-def version():
-    value = command(b"VERSION")
+def version(*, socket_path=SOCKET, database_version=28203):
+    value = command(b"VERSION", socket_path=socket_path)
 
     match = re.fullmatch(
-        r"ClamAV (1\.4\.6)/(28203)/(.+)", value
+        r"ClamAV (1\.4\.6)/([0-9]+)/(.+)", value
     )
 
-    require(match is not None, "engine_identity")
+    require(match is not None and int(match.group(2)) == database_version, "engine_identity")
 
     date = datetime.strptime(
         match.group(3), "%a %b %d %H:%M:%S %Y"
@@ -106,7 +107,7 @@ def version():
 
     return value
 
-def scan_stream(stream, size, expected_hash):
+def scan_stream(stream, size, expected_hash, *, socket_path=SOCKET, database_version=28203):
     require(
         type(size) is int and 0 < size <= MAX_BYTES,
         "invalid_size"
@@ -117,13 +118,13 @@ def scan_stream(stream, size, expected_hash):
         "invalid_hash"
     )
 
-    identity = version()
+    identity = version(socket_path=socket_path, database_version=database_version)
     digest = hashlib.sha256()
     remaining = size
 
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(180)
-        s.connect(SOCKET)
+        s.connect(socket_path)
 
         s.sendall(b"zINSTREAM\0")
 
@@ -148,7 +149,7 @@ def scan_stream(stream, size, expected_hash):
 
         result = reply(s)
 
-    require(version() == identity, "engine_changed")
+    require(version(socket_path=socket_path, database_version=database_version) == identity, "engine_changed")
 
     return result
 
@@ -158,7 +159,18 @@ def clean_scan(stream, size, digest):
     result = scan_stream(stream, size, digest)
 
     signatures()
+    return clean_receipt(result, size, digest)
 
+
+def scan_warm(stream, size, digest, *, database_version):
+    # The daemon verifies its read-only signature set at startup.
+    # Bind every scan to that database and the exact submitted bytes.
+    result = scan_stream(stream, size, digest, socket_path=WARM_SOCKET,
+                         database_version=database_version)
+    return clean_receipt(result, size, digest)
+
+
+def clean_receipt(result, size, digest):
     require(result == "stream: OK", "scan_not_clean")
 
     return {
@@ -169,14 +181,22 @@ def clean_scan(stream, size, digest):
         "scan_clean": True
     }
 
-def serve():
-    signatures()
+def serve(*, socket_path=SOCKET, expected=EXPECTED):
+    signatures(expected)
+    warm = socket_path == WARM_SOCKET
+    require(warm or socket_path == SOCKET, "invalid_socket")
+    if warm:
+        parent = Path(socket_path).parent
+        require(parent.is_mount() and parent.resolve(strict=True) == parent
+                and parent.stat().st_uid == os.geteuid()
+                and parent.stat().st_mode & 0o777 == 0o700, "socket_scope")
+        require(not os.path.lexists(socket_path), "socket_exists")
 
     config = Path("/tmp/obr-clamd.conf")
 
-    config.write_text("""
+    config.write_text(f"""
 Foreground yes
-LocalSocket /tmp/obr-clamd.sock
+LocalSocket {socket_path}
 LocalSocketMode 0600
 DatabaseDirectory /var/lib/clamav/db
 TemporaryDirectory /tmp
@@ -199,7 +219,7 @@ ScanXMLDOCS yes
 ConcurrentDatabaseReload no
 ExitOnOOM yes
 ReadTimeout 180
-""".strip() + "\n", encoding="ascii")
+""".strip() + ("\nDisableCache yes\n" if warm else "\n"), encoding="ascii")
 
     print("PINNED_SIGNATURES=PASS", flush=True)
 

@@ -1226,6 +1226,14 @@ export function ParticipantPackage({application,onApplication,onReady,onDirty,on
       );
 
       const processing=slotOperations.length>0;
+      const failureMessages=[...new Set(operations.filter(o=>o.slot===rule.slot&&o.state==='error'&&
+        !operations.some(done=>done.slot===rule.slot&&done.state==='published'&&
+          Number(done.expected_version)>=Number(o.expected_version)))
+        .map(o=>o.code==='material.scan_timeout'
+          ?'Антивирусная проверка не успела завершиться. Загрузите документ снова.'
+          :o.code==='material.pdf_structure_warning'
+            ?'Система отклонила PDF из-за предупреждений о структуре файла. Загрузите другой PDF.'
+            :'Не удалось обработать файл. Проверьте документ и повторите загрузку.'))];
 
       const knownProgress=transferring&&
         Number(progress?.total)>0&&
@@ -1352,12 +1360,9 @@ export function ParticipantPackage({application,onApplication,onReady,onDirty,on
         })}
 
         {!transferring&&!processing&&
-          !operations.some(o=>o.slot===rule.slot&&pendingStates.has(o.state))&&
-          operations.some(o=>o.slot===rule.slot&&o.state==='error'&&
-            !operations.some(done=>done.slot===rule.slot&&done.state==='published'&&
-              Number(done.expected_version)>=Number(o.expected_version)))&&
+          failureMessages.length>0&&
           <div role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
-            Не удалось обработать файл. Проверьте документ и повторите загрузку.
+            {failureMessages.join(' ')}
             {material&&<p className="mt-1">Ранее загруженный документ сохранён.</p>}
           </div>}
 

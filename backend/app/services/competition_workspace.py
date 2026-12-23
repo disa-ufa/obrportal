@@ -42,9 +42,13 @@ EXPERT = 'competition_expert'
 ROLES = {COMMITTEE, PARTICIPANT, EXPERT}
 TRANSITIONS = {'draft': {'registration', 'archived'}, 'registration': {'review'},
                'review': {'registration', 'final'}, 'final': {'closed'}, 'closed': {'archived'}, 'archived': set()}
-CRITERIA = [{'code': 'clarity', 'label': 'ТЕСТ: ясность', 'max': 10},
-            {'code': 'method', 'label': 'ТЕСТ: методика', 'max': 10},
-            {'code': 'presentation', 'label': 'ТЕСТ: представление', 'max': 10}]
+LOCAL_REGULATION_CRITERIA = [
+    {'code': 'regulation_compliance', 'label': 'Соответствует требованиям, представленным в Положении о Конкурсе', 'max': 5},
+    {'code': 'novelty', 'label': 'Имеет новизну', 'max': 5},
+    {'code': 'innovation_advantage', 'label': 'Показывает преимущество новации', 'max': 5},
+    {'code': 'methodological_problem', 'label': 'Решает методические проблемы, над которыми работает педагог', 'max': 5},
+    {'code': 'curriculum_compliance', 'label': 'Не противоречит учебным программам', 'max': 5},
+]
 OPERATIONAL_CRITERIA = [{'code': 'clarity', 'label': 'Ясность', 'max': 10},
                         {'code': 'method', 'label': 'Методика', 'max': 10},
                         {'code': 'presentation', 'label': 'Представление', 'max': 10}]
@@ -335,7 +339,7 @@ VALUES(:id,:cid,:uid,:kind,:subject,CAST(:before AS jsonb),CAST(:after AS jsonb)
         synthetic=profile=='full-local-v1'
         if not synthetic and self.slug!='distant-teacher':
             fail(409, 'competition.operational_slug_not_qualified')
-        criteria=CRITERIA if synthetic else OPERATIONAL_CRITERIA
+        criteria=LOCAL_REGULATION_CRITERIA if synthetic else OPERATIONAL_CRITERIA
         grant=await rows(self.s,'SELECT reviewer_user_id FROM competition_operator_grants WHERE user_id=:uid AND can_create',uid=self.actor_id)
         global_role=await rows(self.s,'SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=:uid AND ur.organization_id IS NULL AND r.code=:role',uid=self.actor_id,role=COMMITTEE)
         if not grant or not global_role:fail(403,'competition.controlled_operator_grant_required')
