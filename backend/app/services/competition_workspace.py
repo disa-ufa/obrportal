@@ -42,16 +42,18 @@ EXPERT = 'competition_expert'
 ROLES = {COMMITTEE, PARTICIPANT, EXPERT}
 TRANSITIONS = {'draft': {'registration', 'archived'}, 'registration': {'review'},
                'review': {'registration', 'final'}, 'final': {'closed'}, 'closed': {'archived'}, 'archived': set()}
-LOCAL_REGULATION_CRITERIA = [
+REGULATION_CRITERIA = [
     {'code': 'regulation_compliance', 'label': 'Соответствует требованиям, представленным в Положении о Конкурсе', 'max': 5},
     {'code': 'novelty', 'label': 'Имеет новизну', 'max': 5},
     {'code': 'innovation_advantage', 'label': 'Показывает преимущество новации', 'max': 5},
     {'code': 'methodological_problem', 'label': 'Решает методические проблемы, над которыми работает педагог', 'max': 5},
     {'code': 'curriculum_compliance', 'label': 'Не противоречит учебным программам', 'max': 5},
 ]
-OPERATIONAL_CRITERIA = [{'code': 'clarity', 'label': 'Ясность', 'max': 10},
-                        {'code': 'method', 'label': 'Методика', 'max': 10},
-                        {'code': 'presentation', 'label': 'Представление', 'max': 10}]
+LEGACY_OPERATIONAL_CRITERIA = [
+    {'code': 'clarity', 'label': 'Ясность', 'max': 10},
+    {'code': 'method', 'label': 'Методика', 'max': 10},
+    {'code': 'presentation', 'label': 'Представление', 'max': 10},
+]
 RESULT_METHODS = {True: 'local-demo-mean-v1', False: 'competition-mean-v1'}
 
 
@@ -61,13 +63,20 @@ def result_method(synthetic):
     return RESULT_METHODS[synthetic]
 
 
-def validate_result_snapshot(snapshot, synthetic):
+def operational_score_maximum(criteria, error='results.operational_criteria_mismatch'):
+    if criteria not in (REGULATION_CRITERIA, LEGACY_OPERATIONAL_CRITERIA):
+        fail(409, error)
+    return sum(criterion['max'] for criterion in criteria)
+
+
+def validate_result_snapshot(snapshot, synthetic, criteria=None):
     if snapshot is None:
         return
     if (not isinstance(snapshot, dict) or snapshot.get('synthetic') is not synthetic
             or snapshot.get('method') != result_method(synthetic)
             or not isinstance(snapshot.get('rows'), list)):
         fail(409, 'results.invalid_published_snapshot')
+    maximum = None if synthetic else operational_score_maximum(criteria)
     ids=set(); codes=set()
     for item in snapshot['rows']:
         if (not isinstance(item, dict) or not isinstance(item.get('application_id'), str)
@@ -76,7 +85,7 @@ def validate_result_snapshot(snapshot, synthetic):
                 or item['work_code'] in codes
                 or not isinstance(item.get('score'), str)
                 or not re.fullmatch(r'[0-9]+[.][0-9]{2}', item['score'])
-                or (synthetic is False and Decimal(item['score']) > 30)
+                or (maximum is not None and Decimal(item['score']) > maximum)
                 or type(item.get('rank')) is not int or item['rank'] < 1):
             fail(409, 'results.invalid_published_snapshot')
         ids.add(item['application_id']); codes.add(item['work_code'])
@@ -339,7 +348,7 @@ VALUES(:id,:cid,:uid,:kind,:subject,CAST(:before AS jsonb),CAST(:after AS jsonb)
         synthetic=profile=='full-local-v1'
         if not synthetic and self.slug!='distant-teacher':
             fail(409, 'competition.operational_slug_not_qualified')
-        criteria=LOCAL_REGULATION_CRITERIA if synthetic else OPERATIONAL_CRITERIA
+        criteria=REGULATION_CRITERIA
         grant=await rows(self.s,'SELECT reviewer_user_id FROM competition_operator_grants WHERE user_id=:uid AND can_create',uid=self.actor_id)
         global_role=await rows(self.s,'SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=:uid AND ur.organization_id IS NULL AND r.code=:role',uid=self.actor_id,role=COMMITTEE)
         if not grant or not global_role:fail(403,'competition.controlled_operator_grant_required')
@@ -1421,7 +1430,10 @@ WHERE j.competition_id=:cid AND j.expert_user_id=:uid ORDER BY j.id''',cid=self.
         found=await rows(self.s,'SELECT * FROM competition_jury_assignments WHERE id=:id AND competition_id=:cid AND expert_user_id=:uid FOR UPDATE',id=jid,cid=self.c.id,uid=self.actor_id)
         if not found:fail(404,'jury.assignment_not_found')
         j=found[0]
-        if self.config['synthetic'] is False and (self.config['criteria']!=OPERATIONAL_CRITERIA or j['criteria']!=OPERATIONAL_CRITERIA):fail(409,'jury.operational_criteria_mismatch')
+        if not self.config['synthetic']:
+            operational_score_maximum(self.config['criteria'], 'jury.operational_criteria_mismatch')
+            if j['criteria'] != self.config['criteria']:
+                fail(409, 'jury.operational_criteria_mismatch')
         if j['finalized'] or j['version']!=payload['expected_version']:fail(409,'jury.version_or_finalized_conflict')
         scores=payload['scores'];criteria={c['code']:c['max'] for c in j['criteria']}
         if not set(scores).issubset(criteria) or any(type(v) is not int or not 0<=v<=criteria[k] for k,v in scores.items()):fail(422,'jury.score_range')
@@ -1468,8 +1480,8 @@ WHERE j.competition_id=:cid AND j.expert_user_id=:uid ORDER BY j.id''',cid=self.
         await self.require(COMMITTEE)
         synthetic=self.config['synthetic']
         method=result_method(synthetic)
-        if not synthetic and self.config['criteria']!=OPERATIONAL_CRITERIA:
-            fail(409,'results.operational_criteria_mismatch')
+        expected_criteria = None if synthetic else self.config['criteria']
+        maximum = None if synthetic else operational_score_maximum(expected_criteria)
         # The existing publication gate treats submitted/under_review as pending.
         status_rows=await rows(self.s,"SELECT status,count(*) AS count FROM competition_applications WHERE competition_id=:cid GROUP BY status",cid=self.c.id)
         statuses={r['status']:r['count'] for r in status_rows}
@@ -1492,7 +1504,7 @@ WHERE j.competition_id=:cid AND a.status='admitted' ORDER BY j.application_id,j.
             if not js:state='unassigned'
             elif finalized!=len(js):state='incomplete'
             else:
-                value=self._result_assessment_totals(js, None if synthetic else OPERATIONAL_CRITERIA)
+                value=self._result_assessment_totals(js, expected_criteria)
                 if value is None:state='invalid'
                 else:
                     state='ready';row['score'],row['maximum']=value
@@ -1501,7 +1513,7 @@ WHERE j.competition_id=:cid AND a.status='admitted' ORDER BY j.application_id,j.
         snapshot=self.config['published_results']
         if snapshot is not None:
             # Publication is immutable: display its saved scores and places, not a recalculation.
-            if not synthetic:validate_result_snapshot(snapshot,synthetic)
+            if not synthetic:validate_result_snapshot(snapshot, synthetic, expected_criteria)
             if not isinstance(snapshot,dict) or snapshot.get('method')!=method or not isinstance(snapshot.get('rows'),list):
                 fail(409,'results.invalid_published_snapshot')
             published_rows=[];seen=set()
@@ -1512,7 +1524,7 @@ WHERE j.competition_id=:cid AND a.status='admitted' ORDER BY j.application_id,j.
                         or type(item.get('rank')) is not int or item['rank']<1):
                     fail(409,'results.invalid_published_snapshot')
                 seen.add(item['application_id'])
-                published_rows.append({**by_id[item['application_id']],'score':item['score'],'rank':item['rank'],'state':'published',**({'maximum':30} if not synthetic else {})})
+                published_rows.append({**by_id[item['application_id']],'score':item['score'],'rank':item['rank'],'state':'published',**({'maximum':maximum} if not synthetic else {})})
             if seen!=set(by_id):fail(409,'results.invalid_published_snapshot')
             table=published_rows
         else:table=self._rank_result_rows(ready)+waiting
@@ -1527,15 +1539,16 @@ WHERE j.competition_id=:cid AND a.status='admitted' ORDER BY j.application_id,j.
         await self.require(COMMITTEE)
         synthetic=self.config['synthetic']
         method=result_method(synthetic)
-        if not synthetic and self.config['criteria']!=OPERATIONAL_CRITERIA:
-            fail(409,'results.operational_criteria_mismatch')
+        expected_criteria = None if synthetic else self.config['criteria']
+        if not synthetic:
+            operational_score_maximum(expected_criteria)
         if self.c.status not in ('final','closed','archived'):fail(409,'results.final_stage_required')
         apps=await rows(self.s,"SELECT id FROM competition_applications WHERE competition_id=:cid AND status='admitted' ORDER BY id",cid=self.c.id)
         scores=[]
         for app in apps:
             assignments=await rows(self.s,'SELECT criteria,scores,finalized FROM competition_jury_assignments WHERE application_id=:aid AND competition_id=:cid',aid=app['id'],cid=self.c.id)
             if not assignments or any(not j['finalized'] for j in assignments):fail(409,'results.assessment_incomplete')
-            value=self._result_assessment_totals(assignments, None if synthetic else OPERATIONAL_CRITERIA)
+            value=self._result_assessment_totals(assignments, expected_criteria)
             if value is None:fail(409,'results.invalid_assessment')
             score,_=value
             scores.append({'application_id':app['id'],'work_code':'work-'+hashlib.sha256(app['id'].encode()).hexdigest()[:12],'score':str(score)})
@@ -1546,8 +1559,8 @@ WHERE j.competition_id=:cid AND a.status='admitted' ORDER BY j.application_id,j.
         await self.require(COMMITTEE)
         synthetic=self.config['synthetic']
         method=result_method(synthetic)
-        if not synthetic and self.config['criteria']!=OPERATIONAL_CRITERIA:
-            fail(409,'results.operational_criteria_mismatch')
+        if not synthetic:
+            operational_score_maximum(self.config['criteria'])
         old=await self.replay(key,'publish_results',{})
         if old is not None:return old
         if self.c.status!='final' or self.config['published_results'] is not None:fail(409,'results.already_published_or_wrong_stage')
@@ -1563,7 +1576,8 @@ WHERE j.competition_id=:cid AND a.status='admitted' ORDER BY j.application_id,j.
     async def own_result(self):
         app=await self.own_application()
         result=self.config['published_results']
-        if self.config['synthetic'] is False:validate_result_snapshot(result,False)
+        if self.config['synthetic'] is False:
+            validate_result_snapshot(result, False, self.config['criteria'])
         own=next((x for x in result['rows'] if app and x['application_id']==app.id),None) if result else None
         history=await rows(self.s,"SELECT kind,occurred_at,after_snapshot FROM competition_workflow_events WHERE competition_id=:cid AND subject_id=:aid AND kind='application_review' ORDER BY occurred_at",cid=self.c.id,aid=app.id if app else '')
         return {'published':result is not None,'synthetic':self.config['synthetic'],'result':own,'review_history':history}
