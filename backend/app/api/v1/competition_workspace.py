@@ -376,12 +376,13 @@ async def published(slug:str,session=Depends(get_db)):
     if profile not in ('full-local-v1','full-operational-v1'):
         raise HTTPException(404,'results.unavailable')
     synthetic=profile=='full-local-v1'
-    found=await rows(session,'SELECT s.published_results,c.status FROM competition_workspace_settings s JOIN competitions c ON c.id=s.competition_id WHERE c.slug=:slug AND s.synthetic=:synthetic',slug=slug,synthetic=synthetic)
+    found=await rows(session,'SELECT s.published_results,s.criteria,c.status FROM competition_workspace_settings s JOIN competitions c ON c.id=s.competition_id WHERE c.slug=:slug AND s.synthetic=:synthetic',slug=slug,synthetic=synthetic)
     result=found[0]['published_results'] if found else None
     if not synthetic:
         if result is not None and found[0]['status'] not in ('final','closed','archived'):
             raise HTTPException(409,'results.invalid_published_snapshot')
-        validate_result_snapshot(result,synthetic)
+        if result is not None:
+            validate_result_snapshot(result, synthetic, found[0]['criteria'])
     return {'published':result is not None,'synthetic':synthetic,'method':result['method'] if result else None,
             'rows':[{k:r[k] for k in ('work_code','score','rank')} for r in result['rows']] if result else []}
 

@@ -3353,7 +3353,7 @@ function ExpertAppointments({ overview, act }) {
     </section>;
 }
 
-export function committeeResultsContract(data, expectedSynthetic = true) {
+export function committeeResultsContract(data, expectedSynthetic = true, expectedMaximum = 30) {
   const keys = ['admitted', 'ready', 'unassigned', 'incomplete', 'invalid', 'pending_review', 'drafts'];
   const count = v => Number.isInteger(v) && v >= 0;
   if (typeof expectedSynthetic !== 'boolean' || !data || data.kind !== 'committee-progress' ||
@@ -3378,7 +3378,10 @@ export function committeeResultsContract(data, expectedSynthetic = true) {
     if (data.published !== (r.state === 'published') ||
         (scored ? (!Number.isInteger(r.rank) || r.rank < 1 || typeof r.score !== 'string' ||
                     !/^[0-9]+[.][0-9]{2}$/.test(r.score)) : (r.rank !== null || r.score !== null || r.maximum !== null))) return false;
-    if (!expectedSynthetic && scored && (r.maximum !== 30 || Number(r.score) > 30)) return false;
+    if (!expectedSynthetic && scored && (
+      !Number.isInteger(expectedMaximum) || expectedMaximum <= 0 ||
+      r.maximum !== expectedMaximum || Number(r.score) > expectedMaximum
+    )) return false;
     if ((r.state === 'ready' || r.state === 'invalid') && (!r.assigned || r.finalized !== r.assigned)) return false;
     if (r.state === 'unassigned' && r.assigned !== 0) return false;
     if (r.state === 'incomplete' && (!r.assigned || r.finalized === r.assigned)) return false;
@@ -3462,7 +3465,8 @@ export function CommitteeResultsView({ data, stage, confirm, onConfirm, onCancel
 function CommitteeResults({ overview, act, revision, userId }) {
   const stage = overview.configuration?.status;
   const synthetic = overview.configuration?.synthetic;
-  const key = JSON.stringify([userId, revision, stage, synthetic]);
+  const maximum = overview.configuration?.criteria?.reduce((total, criterion) => total + criterion.max, 0) ?? 0;
+  const key = JSON.stringify([userId, revision, stage, synthetic, maximum]);
   const [snapshot, setSnapshot] = useState(null);
   const [error, setError] = useState(null);
   const [confirm, setConfirm] = useState(false);
@@ -3471,7 +3475,7 @@ function CommitteeResults({ overview, act, revision, userId }) {
     setConfirm(false);
     api.preview(true).then(data => {
       if (!alive) return;
-      if (typeof synthetic !== 'boolean' || !committeeResultsContract(data, synthetic)) throw new Error('Committee results contract mismatch');
+      if (typeof synthetic !== 'boolean' || !committeeResultsContract(data, synthetic, maximum)) throw new Error('Committee results contract mismatch');
       setSnapshot({ key, data });
       setError(null);
     }).catch(e => {

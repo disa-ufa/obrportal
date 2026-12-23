@@ -99,6 +99,25 @@ test('CompetitionWorkspace.jsx does not show guest management navigation',async(
   assert.doesNotMatch(html,/href="\/distant-teacher\/(committee|settings|expert)"/);
 });
 
+test('Committee results validate the maximum for the active operational scale', async () => {
+  const { committeeResultsContract } = await load('pages/CompetitionWorkspace.jsx');
+  const data = {
+    kind: 'committee-progress', method: 'competition-mean-v1', synthetic: false, stage: 'final',
+    published: false, can_publish: true,
+    summary: { admitted: 1, ready: 1, unassigned: 0, incomplete: 0, invalid: 0, pending_review: 0, drafts: 0 },
+    rows: [{
+      application_id: 'fixture', work_code: 'work-012345abcdef', full_name: null, organization_name: null,
+      assigned: 1, finalized: 1, state: 'ready', rank: 1, score: '25.00', maximum: 25,
+    }],
+  };
+  assert.ok(committeeResultsContract(data, false, 25));
+  assert.equal(committeeResultsContract(data, false, 30), false);
+  data.rows[0].score = '25.01';
+  assert.equal(committeeResultsContract(data, false, 25), false);
+  Object.assign(data.rows[0], { score: '30.00', maximum: 30 });
+  assert.ok(committeeResultsContract(data, false, 30));
+});
+
 test('ParticipantPackage.jsx blocks submission until current version is ready',async()=>{
   const {ParticipantPackage,PackageSubmission}=await load('pages/ParticipantPackage.jsx');
   const application={id:'synthetic',status:'draft',version:3};

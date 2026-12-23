@@ -27,7 +27,34 @@ from app.services import competition_package_submission as submission
 from app.services import competition_registration as registration
 from app.services import competition_registration_local as local
 from app.services import competition_runtime_profile as profiles
+from app.services import competition_workspace as workspace
 from app.services import email_bridge_transport as bridge
+
+
+@pytest.mark.parametrize(
+    ('criteria', 'maximum'),
+    [(workspace.REGULATION_CRITERIA, 25), (workspace.LEGACY_OPERATIONAL_CRITERIA, 30)],
+)
+def test_operational_scores_respect_the_configured_scale(criteria, maximum):
+    assignment = {
+        'criteria': criteria,
+        'finalized': True,
+        'scores': {criterion['code']: criterion['max'] for criterion in criteria},
+    }
+    assert workspace.Workspace._result_assessment_totals([assignment], criteria) == (f'{maximum}.00', maximum)
+    application_id = 'fixture'
+    row = {
+        'application_id': application_id,
+        'work_code': 'work-' + hashlib.sha256(application_id.encode()).hexdigest()[:12],
+        'score': f'{maximum}.00',
+        'rank': 1,
+    }
+    snapshot = {'synthetic': False, 'method': 'competition-mean-v1', 'rows': [row]}
+    workspace.validate_result_snapshot(snapshot, False, criteria)
+    row['score'] = f'{maximum}.01'
+    with pytest.raises(HTTPException) as error:
+        workspace.validate_result_snapshot(snapshot, False, criteria)
+    assert error.value.detail == 'results.invalid_published_snapshot'
 
 
 def test_registration_http_contract():
